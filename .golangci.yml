@@ -6,6 +6,7 @@ linters:
     - depguard
     - durationcheck
     - errcheck
+    - forbidigo
     - forcetypeassert
     - godot
     - ineffassign
@@ -29,6 +30,16 @@ linters:
       - third_party$
       - builtin$
       - examples$
+    rules:
+      # internal/wardenclient is the one door to the server: it builds the
+      # client, reads WARDEN_* variables and opens the session.
+      - path: internal/wardenclient/
+        linters: [forbidigo]
+        text: "only internal/wardenclient"
+      # The test harness reads TF_ACC and WARDEN_ADDR to decide what to run.
+      - path: internal/acctest/
+        linters: [forbidigo]
+        text: "only internal/wardenclient and the test harness"
   settings:
     depguard:
       rules:
@@ -46,6 +57,56 @@ linters:
 
             - pkg: "github.com/hashicorp/terraform-plugin-sdk/v2" # prefix
               desc: "Use Terraform Plugin Framework"
+
+        # What each package may import (the architecture's package layout).
+        provider:
+          files: ["**/internal/provider/**"]
+          deny:
+            - pkg: "github.com/stephnangue/warden/api/session"
+              desc: "only internal/wardenclient opens a warden login session"
+        wardenclient:
+          files: ["**/internal/wardenclient/**"]
+          deny:
+            - pkg: "github.com/hashicorp/terraform-plugin-framework"
+              desc: "internal/wardenclient stays plain Go, testable without Terraform: return errors and warnings, and let internal/diags turn them into diagnostics"
+            - pkg: "github.com/WardenGateway/terraform-provider-warden/internal/provider"
+              desc: "internal/provider imports internal/wardenclient, not the reverse"
+        diags:
+          files: ["**/internal/diags/**"]
+          deny:
+            - pkg: "github.com/WardenGateway/terraform-provider-warden/internal/provider"
+              desc: "internal/provider imports internal/diags, not the reverse"
+        tfutil:
+          files: ["**/internal/tfutil/**"]
+          deny:
+            - pkg: "github.com/stephnangue/warden/api"
+              desc: "internal/tfutil holds schema pieces only; Warden calls go through internal/wardenclient"
+            - pkg: "github.com/WardenGateway/terraform-provider-warden/internal/wardenclient"
+              desc: "internal/tfutil holds schema pieces only"
+
+    forbidigo:
+      analyze-types: true
+      forbid:
+        # Everywhere, internal/wardenclient included.
+        - pattern: '^api\.(NewClient|DefaultConfig)$'
+          pkg: '^github\.com/stephnangue/warden/api$'
+          msg: "it reads credentials from the environment (WARDEN_TOKEN, WARDEN_CLIENT_CERT, ...); internal/wardenclient builds the client on api.NewConfig"
+        - pattern: '^api\.Config\.ReadEnvironment$'
+          pkg: '^github\.com/stephnangue/warden/api$'
+          msg: "it loads WARDEN_CLIENT_CERT; use ReadConnectionEnvironment, which reads how to reach Warden and never a credential"
+        - pattern: '^api\.Client\.(MaxIdleConnections|DisableKeepAlives)$'
+          pkg: '^github\.com/stephnangue/warden/api$'
+          msg: "it asserts the transport is a bare *http.Transport, and the provider's is wrapped"
+        # Outside internal/wardenclient (see the exclusions above).
+        - pattern: '^api\.(NewConfig|NewClientFromConfig)$'
+          pkg: '^github\.com/stephnangue/warden/api$'
+          msg: "only internal/wardenclient builds a Warden client"
+        - pattern: '^api\.Client\.Set'
+          pkg: '^github\.com/stephnangue/warden/api$'
+          msg: "only internal/wardenclient changes a client: the base client is shared by every parallel call; use Data.Client for a namespace"
+        - pattern: '^os\.(Getenv|LookupEnv|Environ)$'
+          pkg: '^os$'
+          msg: "only internal/wardenclient and the test harness read the environment"
 
 issues:
   max-issues-per-linter: 0
