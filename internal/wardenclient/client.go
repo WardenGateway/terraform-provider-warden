@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/stephnangue/warden/api"
 )
@@ -20,6 +21,22 @@ import (
 // three on a 2-core CI runner. Over TLS, HTTP/2 multiplexes one connection
 // and this changes nothing.
 const maxIdleConnsPerHost = 16
+
+// Option changes how New builds the client. Production passes none.
+type Option func(*options)
+
+type options struct {
+	minRetryWait, maxRetryWait time.Duration
+}
+
+// WithRetryWaits sets the waits between retries, for tests. The api's are 1
+// to 1.5 seconds, and NewClientFromConfig puts them back when they are zero,
+// so a test of three attempts would take seconds. Both must be positive.
+func WithRetryWaits(minWait, maxWait time.Duration) Option {
+	return func(o *options) {
+		o.minRetryWait, o.maxRetryWait = minWait, maxWait
+	}
+}
 
 // Settings is what the provider block says about reaching Warden.
 type Settings struct {
@@ -112,9 +129,13 @@ func (e *SignInTLSError) Unwrap() error { return e.Err }
 // The order matters. ReadConnectionEnvironment overwrites fields and needs
 // the transport unwrapped, and the sign-in's TLS step needs the transport
 // unwrapped too, so both come before anything the provider sets.
-func New(s Settings, signIn SignIn) (*Base, error) {
+func New(s Settings, signIn SignIn, opts ...Option) (*Base, error) {
 	if signIn == nil {
 		return nil, errors.New("wardenclient.New: no sign-in")
+	}
+	var o options
+	for _, opt := range opts {
+		opt(&o)
 	}
 
 	// 1. NewConfig reads no WARDEN_* variable.
@@ -179,6 +200,15 @@ func New(s Settings, signIn SignIn) (*Base, error) {
 		return nil, fmt.Errorf("the HTTP transport is a %T, not an *http.Transport", cfg.HttpClient.Transport)
 	}
 	inner.MaxIdleConnsPerHost = maxIdleConnsPerHost
+
+	// 6. What the transport does to every request: the logging round-tripper
+	// and the retry rule, both set on cfg before the client exists, so the
+	// Config every copy shares is never written after requests start.
+	cfg.HttpClient.Transport = newLoggingTransport(inner)
+	cfg.CheckRetry = retryReadsOnly
+	if o.minRetryWait > 0 {
+		cfg.MinRetryWait, cfg.MaxRetryWait = o.minRetryWait, o.maxRetryWait
+	}
 
 	// 7. The client, which reads no environment either.
 	c, err := api.NewClientFromConfig(cfg)
