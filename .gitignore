@@ -1,0 +1,29 @@
+# The provider binary, built at the repo root by `go build .`
+/terraform-provider-warden
+
+# GoReleaser output
+/dist/
+
+# Go test binaries and coverage
+*.test
+*.out
+
+# Terraform working files, from running the examples by hand
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+
+# The dev_overrides file for trying a branch by hand
+dev.tfrc
+
+# Logs, including the acceptance log searched for secrets
+*.log
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
