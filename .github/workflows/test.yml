@@ -15,6 +15,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # The Warden the acceptance tests run against, built from source until
+  # v0.23.0-rc.1 publishes an image: the commit of the api version go.mod
+  # names.
+  WARDEN_COMMIT: 5ea2c0c66071f4af8049cc84d655a56fec342987
+
 jobs:
   # Ensure project builds before running testing matrix
   build:
@@ -52,8 +58,7 @@ jobs:
           git diff --compact-summary --exit-code || \
             (echo; echo "Unexpected difference in directories after code generation. Run 'make generate' command and commit."; exit 1)
 
-  # Unit tests: no Terraform CLI, no Warden server. Acceptance tests come
-  # with the CLI matrix.
+  # Unit tests: no Terraform CLI, no Warden server.
   unit:
     name: Unit tests
     needs: build
@@ -67,3 +72,124 @@ jobs:
           cache: true
       - run: go mod download
       - run: go test -race -cover ./...
+
+  # Warden, built once for the four acceptance jobs. It needs the Go its own
+  # go.mod names: with GOTOOLCHAIN=local, a job set up for the provider's
+  # can't build it.
+  build-warden:
+    name: Build Warden
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fetch Warden
+        run: |
+          git init -q warden-src
+          git -C warden-src fetch -q --depth 1 https://github.com/stephnangue/warden "$WARDEN_COMMIT"
+          git -C warden-src checkout -q FETCH_HEAD
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: 'warden-src/go.mod'
+          cache-dependency-path: 'warden-src/go.sum'
+      - name: Build
+        working-directory: warden-src
+        run: go build -o "$RUNNER_TEMP/bin/warden" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: warden
+          path: ${{ runner.temp }}/bin/warden
+          if-no-files-found: error
+          retention-days: 1
+
+  # Acceptance tests against warden server -dev, signed in twice, on the
+  # oldest and newest Terraform and OpenTofu the provider supports.
+  acceptance:
+    name: Acceptance (${{ matrix.cli }} ${{ matrix.version }})
+    needs: [build, build-warden]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cli: terraform
+            version: '1.11.*'
+          - cli: terraform
+            version: latest
+          - cli: tofu
+            version: '1.11.*'
+          - cli: tofu
+            version: latest
+    env:
+      TF_ACC: '1'
+      TF_ACC_PROVIDER_NAMESPACE: wardengateway
+      WARDEN_ADDR: http://127.0.0.1:8400
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+      - if: matrix.cli == 'terraform'
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ matrix.version }}
+          terraform_wrapper: false
+      # provider_acceptance_tests stays off: it fixes the namespace to
+      # hashicorp, and the tests use the provider's real address.
+      - if: matrix.cli == 'tofu'
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ matrix.version }}
+          tofu_wrapper: false
+      - if: matrix.cli == 'tofu'
+        name: Point the tests at OpenTofu
+        run: |
+          echo "TF_ACC_TERRAFORM_PATH=$(command -v tofu)" >> "$GITHUB_ENV"
+          echo "TF_ACC_PROVIDER_HOST=registry.opentofu.org" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: warden
+          path: ${{ runner.temp }}/bin
+      # A job's env can't name runner.temp, so the session directories are
+      # set here, for the steps that follow.
+      - name: Set up Warden
+        run: |
+          chmod +x "$RUNNER_TEMP/bin/warden"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          echo "WARDEN_SESSION_DIR=$RUNNER_TEMP/sessions" >> "$GITHUB_ENV"
+          echo "WARDEN_ACC_BEARER_SESSION_DIR=$RUNNER_TEMP/sessions-bearer" >> "$GITHUB_ENV"
+      - name: Start Warden and sign in twice
+        run: |
+          mkdir -m 700 "$WARDEN_SESSION_DIR" "$WARDEN_ACC_BEARER_SESSION_DIR"
+          warden server -dev > "$RUNNER_TEMP/warden.log" 2>&1 &
+          for i in $(seq 30); do curl -fsS "$WARDEN_ADDR/v1/sys/health" >/dev/null 2>&1 && break; sleep 1; done
+          curl -fsS "$WARDEN_ADDR/v1/sys/health" >/dev/null || { cat "$RUNNER_TEMP/warden.log"; exit 1; }
+          warden login -role=warden-admin
+          WARDEN_SESSION_DIR=$WARDEN_ACC_BEARER_SESSION_DIR warden login -path=oidc-bearer -role=warden-viewer
+      - name: Acceptance tests
+        env:
+          TF_LOG: TRACE
+          TF_ACC_LOG_PATH: ${{ runner.temp }}/acc.log
+        run: go test -v -count=1 -timeout 15m ./internal/provider/
+      # The run logged everything at TRACE: neither session's ticket nor key
+      # may be in it. The check fails, rather than passes, on a log that
+      # holds no Warden request, since it would prove nothing.
+      - name: No secret in the log
+        if: ${{ !cancelled() }}
+        run: |
+          log="$RUNNER_TEMP/acc.log"
+          grep -q 'Warden request' "$log" || { echo "::error::the log holds no Warden request"; exit 1; }
+          found=0
+          for f in "$WARDEN_SESSION_DIR"/*.json "$WARDEN_ACC_BEARER_SESSION_DIR"/*.json; do
+            for field in token key; do
+              v=$(jq -r --arg field "$field" '.[$field] // empty' "$f")
+              if [ -n "$v" ] && grep -qF -- "$v" "$log"; then
+                echo "::error::the log holds the $field of $(basename "$f")"
+                found=1
+              fi
+            done
+          done
+          exit "$found"
+      - name: Warden's log
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP/warden.log"
