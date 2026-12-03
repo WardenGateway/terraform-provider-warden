@@ -28,6 +28,9 @@ type SignIn interface {
 
 // Credential is what a sign-in knows without asking the server.
 type Credential struct {
+	// Type is the credential as sys/introspect/self names it: "ticket"; later
+	// "certificate", "jwt".
+	Type string
 	// Namespace is the namespace the credential belongs to: "" for the root,
 	// and "" when unknown.
 	Namespace string
@@ -38,4 +41,7 @@ type Credential struct {
 	ExpiresAt time.Time
 	// KeyBound is whether each request must prove a key.
 	KeyBound bool
+	// Mount is the auth mount that issued it, "auth/oidc/"; "" when unknown.
+	// A message's sign-in command names it.
+	Mount string
 }

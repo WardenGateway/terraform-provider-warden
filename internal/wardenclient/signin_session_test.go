@@ -76,6 +76,14 @@ type sessionSpec struct {
 // the file.
 func saveSession(t *testing.T, st *session.Store, spec sessionSpec) *session.Session {
 	t.Helper()
+	s, _ := saveSessionKey(t, st, spec)
+	return s
+}
+
+// saveSessionKey is saveSession, and returns the session's key too: nil for
+// a bearer ticket.
+func saveSessionKey(t *testing.T, st *session.Store, spec sessionSpec) (*session.Session, *dpop.Key) {
+	t.Helper()
 	addr, err := session.NormalizeAddr(spec.addr)
 	if err != nil {
 		t.Fatal(err)
@@ -88,8 +96,9 @@ func saveSession(t *testing.T, st *session.Store, spec sessionSpec) *session.Ses
 		Role:      spec.role,
 		ExpiresAt: time.Now().Add(spec.left).Truncate(time.Second),
 	}
+	var k *dpop.Key
 	if !spec.bearer {
-		k, err := dpop.GenerateKey()
+		k, err = dpop.GenerateKey()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -100,7 +109,7 @@ func saveSession(t *testing.T, st *session.Store, spec sessionSpec) *session.Ses
 	if err := st.Save(s); err != nil {
 		t.Fatal(err)
 	}
-	return s
+	return s, k
 }
 
 // attach builds a client for addr in namespace ns and attaches the session
@@ -156,9 +165,21 @@ func TestSession_Attached(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
-	want := wardenclient.Credential{Namespace: "team-a", DefaultRole: "warden-admin", ExpiresAt: saved.ExpiresAt, KeyBound: true}
-	if !cred.ExpiresAt.Equal(want.ExpiresAt) || cred.Namespace != want.Namespace || cred.DefaultRole != want.DefaultRole || !cred.KeyBound {
-		t.Errorf("Credential = %+v, want %+v", *cred, want)
+	want := wardenclient.Credential{
+		Type:        "ticket",
+		Namespace:   "team-a",
+		DefaultRole: "warden-admin",
+		ExpiresAt:   saved.ExpiresAt,
+		KeyBound:    true,
+		Mount:       "auth/oidc/",
+	}
+	if !cred.ExpiresAt.Equal(want.ExpiresAt) {
+		t.Errorf("ExpiresAt = %v, want %v", cred.ExpiresAt, want.ExpiresAt)
+	}
+	gotCred := *cred
+	gotCred.ExpiresAt = want.ExpiresAt
+	if gotCred != want {
+		t.Errorf("Credential = %+v, want %+v", gotCred, want)
 	}
 
 	resp, err := b.Client.RawRequestWithContext(t.Context(), b.Client.NewRequest(http.MethodGet, "/v1/sys/introspect/self"))

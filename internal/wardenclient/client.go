@@ -27,6 +27,7 @@ type Option func(*options)
 
 type options struct {
 	minRetryWait, maxRetryWait time.Duration
+	connectTimeout             time.Duration
 }
 
 // WithRetryWaits sets the waits between retries, for tests. The api's are 1
@@ -36,6 +37,12 @@ func WithRetryWaits(minWait, maxWait time.Duration) Option {
 	return func(o *options) {
 		o.minRetryWait, o.maxRetryWait = minWait, maxWait
 	}
+}
+
+// WithConnectTimeout sets Connect's deadline, for tests: ConnectTimeout is
+// too long to wait for in one.
+func WithConnectTimeout(d time.Duration) Option {
+	return func(o *options) { o.connectTimeout = d }
 }
 
 // Settings is what the provider block says about reaching Warden.
@@ -61,6 +68,8 @@ type Base struct {
 	Namespace string
 	// Warnings are for the person running Terraform.
 	Warnings []Warning
+
+	connectTimeout time.Duration
 }
 
 // Warning is a warning for the person running Terraform. It is plain text,
@@ -227,7 +236,16 @@ func New(s Settings, signIn SignIn, opts ...Option) (*Base, error) {
 	}
 	c.SetHeaders(headers)
 
-	return &Base{Client: c, Address: cfg.Address, Namespace: ns, Warnings: warnings}, nil
+	timeout := ConnectTimeout
+	if o.connectTimeout > 0 {
+		timeout = o.connectTimeout
+	}
+	// WARDEN_CLIENT_TIMEOUT bounds each call; when it is shorter, it bounds
+	// Connect's calls together too.
+	if t := c.ClientTimeout(); t > 0 && t < timeout {
+		timeout = t
+	}
+	return &Base{Client: c, Address: cfg.Address, Namespace: ns, Warnings: warnings, connectTimeout: timeout}, nil
 }
 
 // checkAddress refuses an address the provider can't use safely: one that is
