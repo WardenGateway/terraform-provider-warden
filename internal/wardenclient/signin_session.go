@@ -109,10 +109,12 @@ func (s *SessionSignIn) Attach(ctx context.Context, c *api.Client, addr, namespa
 		})
 	}
 	return &Credential{
+		Type:        "ticket",
 		Namespace:   info.SessionNamespace,
 		DefaultRole: found.Role,
 		ExpiresAt:   found.ExpiresAt,
 		KeyBound:    found.Bound(),
+		Mount:       found.Mount,
 	}, nil
 }
 
