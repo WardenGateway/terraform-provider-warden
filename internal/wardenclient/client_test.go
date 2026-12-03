@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/pem"
 	"errors"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -234,13 +236,16 @@ func TestNew_EnvironmentSeenFromTheServer(t *testing.T) {
 		mu  sync.Mutex
 		got http.Header
 	)
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		got = r.Header.Clone()
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"initialized":true,"sealed":false,"standby":false,"version":"0.23.0"}`))
 	}))
+	// The no-CA case makes the server log a handshake error it expects.
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS()
 	t.Cleanup(srv.Close)
 
 	caFile := filepath.Join(t.TempDir(), "ca.pem")
