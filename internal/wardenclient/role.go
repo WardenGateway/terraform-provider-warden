@@ -11,6 +11,9 @@ import (
 type NoRoleError struct {
 	// Method is the sign-in's method, for the message.
 	Method string
+	// SignIn is how the provider signed in, for the command that chooses a
+	// role. Connect sets it; ResolveRole doesn't know it.
+	SignIn SignInInfo
 }
 
 func (e *NoRoleError) Error() string {

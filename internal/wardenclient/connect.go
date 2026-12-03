@@ -58,22 +58,23 @@ func Connect(ctx context.Context, b *Base, signIn SignIn, roleAttr string) (*Dat
 	if err != nil {
 		return nil, nil, err
 	}
+	info := SignInInfo{
+		Method:     signIn.Method(),
+		Address:    b.Address,
+		Namespace:  b.Namespace,
+		Credential: *cred,
+	}
 	role, err := ResolveRole(roleAttr, signIn.Method(), cred)
 	if err != nil {
+		var noRole *NoRoleError
+		if errors.As(err, &noRole) {
+			noRole.SignIn = info
+		}
 		return nil, nil, err
 	}
 	b.Client.SetRole(role)
 
-	c := &connect{
-		client: b.Client,
-		role:   role,
-		info: SignInInfo{
-			Method:     signIn.Method(),
-			Address:    b.Address,
-			Namespace:  b.Namespace,
-			Credential: *cred,
-		},
-	}
+	c := &connect{client: b.Client, role: role, info: info}
 	ctx, cancel := context.WithTimeout(ctx, b.connectTimeout)
 	defer cancel()
 
