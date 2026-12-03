@@ -96,6 +96,9 @@ func TestConnect_NoRole(t *testing.T) {
 	if !errors.As(err, &noRole) {
 		t.Fatalf("err = %v, want a *NoRoleError", err)
 	}
+	if noRole.SignIn.Address != f.URL() || noRole.SignIn.Credential.Namespace != "team-a" {
+		t.Errorf("SignIn = %+v, want the address and the session's namespace", noRole.SignIn)
+	}
 	if got := f.paths(); len(got) != 0 {
 		t.Errorf("requests = %v, want none", got)
 	}
