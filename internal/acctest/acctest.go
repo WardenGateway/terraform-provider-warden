@@ -76,17 +76,30 @@ func Config(hcl string) string {
 // tests run the examples the docs show, so an example that stops working
 // fails CI. path names the example's own file, data-source.tf, never its
 // terraform.tf: two required_providers blocks are an error.
+//
+// The test runs the configuration in a directory of its own, so
+// ${path.module} is replaced by the example's directory: a file() there
+// reads the file beside the example, as it does when the example is run
+// where it is.
 func Example(t *testing.T, path string) string {
+	t.Helper()
+	file := ExamplePath(t, path)
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatalf("reading the example: %v", err)
+	}
+	return Header + strings.ReplaceAll(string(b), "${path.module}", filepath.Dir(file))
+}
+
+// ExamplePath is the absolute path of examples/<path>: for a test's own
+// configuration that reads a file of an example.
+func ExamplePath(t *testing.T, path string) string {
 	t.Helper()
 	_, here, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("can't find the examples: no caller information")
 	}
-	b, err := os.ReadFile(filepath.Join(filepath.Dir(here), "..", "..", "examples", path))
-	if err != nil {
-		t.Fatalf("reading the example: %v", err)
-	}
-	return Header + string(b)
+	return filepath.Join(filepath.Dir(here), "..", "..", "examples", path)
 }
 
 // ExampleIn is Example with a provider block for namespace in front, so the

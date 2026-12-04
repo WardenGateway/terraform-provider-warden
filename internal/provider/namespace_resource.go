@@ -353,11 +353,9 @@ func (r *namespaceResource) ImportState(ctx context.Context, req resource.Import
 	}
 	// A namespace stored under a segment reserved since still loads, so it
 	// is checked as a namespace attribute is, not as a new path.
-	var v validator.StringResponse
-	tfutil.RelativeNamespace().ValidateString(ctx, validator.StringRequest{Path: path.Root("path"), ConfigValue: p}, &v)
-	if v.Diagnostics.HasError() {
+	if why := checkString(ctx, tfutil.RelativeNamespace(), p); why != "" {
 		resp.Diagnostics.AddError("Invalid import ID", fmt.Sprintf("A namespace is imported by its path, relative "+
-			"to the provider's namespace, such as team-a/dev. %s", v.Diagnostics[0].Detail()))
+			"to the provider's namespace, such as team-a/dev. %s", why))
 		return
 	}
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("path"), p)...)

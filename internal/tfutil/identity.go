@@ -12,7 +12,9 @@ import (
 //
 // The framework wants the identity after every Read, Create and Update, on
 // every CLI, and takes one whose attributes are all null for none: so a
-// resource sets it from its state each time, with IdentityNamespace.
+// resource sets it from its state each time, with IdentityNamespace. Read
+// sets it first, before its call: a Read that removes the resource must
+// return it too, and Terraform and OpenTofu 1.11 pass none in.
 func IdentitySchema(namespaced bool, attrs map[string]string) identityschema.Schema {
 	s := identityschema.Schema{Attributes: map[string]identityschema.Attribute{}}
 	if namespaced {
