@@ -35,8 +35,9 @@ var authMountImport = tfutil.ImportFormat{Object: "path", Example: "team-a//ci"}
 // authResources names the resource of each auth method the provider
 // manages, for the message of an import of a mount of another type.
 var authResources = map[string]string{
-	"cert": "warden_auth_cert",
-	"jwt":  "warden_auth_jwt",
+	"cert":       "warden_auth_cert",
+	"jwt":        "warden_auth_jwt",
+	"kubernetes": "warden_auth_kubernetes",
 }
 
 // authMethod is what one warden_auth_<method> adds to the auth mount every
@@ -219,6 +220,53 @@ func configOf(ctx context.Context, m authModel) (map[string]any, diag.Diagnostic
 	return cfg, d
 }
 
+// authWriteOnly is a method model with write-only secrets. They are null in
+// the plan and in the state, so their values come from the configuration.
+type authWriteOnly[P any] interface {
+	// writeOnly adds to cfg the secrets the write sends, from config, the
+	// configuration's model: on create (prior nil) each one configured; on
+	// update, each whose version changed, and "" for each removed with its
+	// version (writeOnlySecret). A secret left out of cfg keeps its value in
+	// Warden.
+	writeOnly(cfg map[string]any, config, prior P)
+}
+
+// addWriteOnly adds m's write-only secrets to cfg when its method has any.
+// prior is the state's model, nil on create.
+func (r *authMountResource[T, P]) addWriteOnly(ctx context.Context, cfg map[string]any, m P, config tfsdk.Config, prior P) diag.Diagnostics {
+	w, ok := any(m).(authWriteOnly[P])
+	if !ok {
+		return nil
+	}
+	var c T
+	d := config.Get(ctx, &c)
+	if d.HasError() {
+		return d
+	}
+	w.writeOnly(cfg, P(&c), prior)
+	return d
+}
+
+// writeOnlySecret says whether a write sends a write-only secret, and what:
+// value and version are the configuration's, priorVersion the state's.
+//   - On create, the secret when it is set.
+//   - On update, the secret when its version is set and changed: raised,
+//     lowered or added. A version removed with the secret kept sends nothing:
+//     the secret stops being versioned.
+//   - "", which clears it, when the secret and its version are both removed
+//     and the state had a version: the only sign a secret was there.
+func writeOnlySecret(value types.String, version, priorVersion types.Int64, creating bool) (string, bool) {
+	switch {
+	case creating:
+		return value.ValueString(), !value.IsNull()
+	case !value.IsNull() && !version.IsNull() && !version.Equal(priorVersion):
+		return value.ValueString(), true
+	case value.IsNull() && version.IsNull() && !priorVersion.IsNull():
+		return "", true
+	}
+	return "", false
+}
+
 // stringList is l's elements, as a config write sends a list: empty, never
 // nil, for a null or empty list, so the write clears what Warden has.
 func stringList(ctx context.Context, l types.List) ([]string, diag.Diagnostics) {
@@ -248,6 +296,7 @@ func (r *authMountResource[T, P]) Create(ctx context.Context, req resource.Creat
 
 	cfg, d := configOf(ctx, m)
 	resp.Diagnostics.Append(d...)
+	resp.Diagnostics.Append(r.addWriteOnly(ctx, cfg, m, req.Config, nil)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -427,6 +476,7 @@ func (r *authMountResource[T, P]) Update(ctx context.Context, req resource.Updat
 	}
 	cfg, d := configOf(ctx, m)
 	resp.Diagnostics.Append(d...)
+	resp.Diagnostics.Append(r.addWriteOnly(ctx, cfg, m, req.Config, P(&state))...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -622,6 +672,20 @@ func (r *configRead) String(key string) types.String {
 		return types.StringNull()
 	}
 	return types.StringValue(s)
+}
+
+// Bool is key's boolean, null when the read lacks it.
+func (r *configRead) Bool(key string) types.Bool {
+	v, ok := r.data[key]
+	if !ok || v == nil {
+		return types.BoolNull()
+	}
+	b, ok := v.(bool)
+	if !ok {
+		r.unexpected(key, v, "a boolean")
+		return types.BoolNull()
+	}
+	return types.BoolValue(b)
 }
 
 // Duration is key's duration, in its shortest form, null when the read lacks
