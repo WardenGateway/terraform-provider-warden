@@ -19,7 +19,7 @@ env:
   # The Warden the acceptance tests run against, built from source until
   # v0.23.0-rc.1 publishes an image: the commit of the api version go.mod
   # names.
-  WARDEN_COMMIT: 5ea2c0c66071f4af8049cc84d655a56fec342987
+  WARDEN_COMMIT: 1a2b3b344502580fbcab57ff51c58bd2a2c69eb7
 
 jobs:
   # Ensure project builds before running testing matrix
