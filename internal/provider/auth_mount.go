@@ -39,6 +39,7 @@ var authResources = map[string]string{
 	"cert":       "warden_auth_cert",
 	"jwt":        "warden_auth_jwt",
 	"kubernetes": "warden_auth_kubernetes",
+	"oidc":       "warden_auth_oidc",
 	"spiffe":     "warden_auth_spiffe",
 }
 
@@ -180,12 +181,15 @@ func (r *authMountResource[T, P]) Schema(_ context.Context, _ resource.SchemaReq
 
 // authMountPage is what every auth mount's page says after the method's own.
 // attrs are the resource's: a method whose alias is fixed has no
-// alias_name_source.
+// alias_name_source, one that admits people only no entity_kind.
 func authMountPage(attrs map[string]schema.Attribute) string {
-	derive := "`entity_kind`, `alias_name_source`, or the `facts` behind the alias"
-	if _, ok := attrs["alias_name_source"]; !ok {
-		derive = "`entity_kind`, or the `facts` behind the alias"
+	derive := ""
+	for _, a := range []string{"entity_kind", "alias_name_source"} {
+		if _, ok := attrs[a]; ok {
+			derive += "`" + a + "`, "
+		}
 	}
+	derive += "or the `facts` behind the alias"
 	return "Terraform enables the mount, then writes its config with every attribute: one left out is " +
 		"written as its default, so removing a line resets the setting.\n\n" +
 		"**Replacing an auth mount is never harmless.** Changing `path` or `namespace` disables the mount and " +
@@ -656,6 +660,24 @@ func agentAudiencesRule(kind types.String, audiences types.List, why string, out
 			"A mount that admits agents, as entity_kind \"agent\" (the default) does, needs bound_audiences: "+why+
 				" Set bound_audiences, or entity_kind = \"human\" for a mount that admits users.")
 	}
+}
+
+// publishedFacts is what a mount publishes, sorted: its built-in facts and
+// the values of facts. ok is false while a value is unknown.
+func publishedFacts(builtins []string, facts types.Map) (names []string, ok bool) {
+	if facts.IsUnknown() {
+		return nil, false
+	}
+	names = slices.Clone(builtins)
+	for _, v := range facts.Elements() {
+		s, isString := v.(types.String)
+		if !isString || s.IsUnknown() {
+			return nil, false
+		}
+		names = append(names, s.ValueString())
+	}
+	slices.Sort(names)
+	return slices.Compact(names), true
 }
 
 // backtickList writes vs as Markdown code, joined with commas and a final

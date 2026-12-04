@@ -302,20 +302,11 @@ func jwtAudiencesRule(m *authJWTModel, out *diag.Diagnostics) {
 // built-in claim or a value of facts (auth/helper/facts.go aliasSource).
 func jwtAliasRule(m *authJWTModel, out *diag.Diagnostics) {
 	alias := m.AliasNameSource
-	if alias.IsNull() || alias.IsUnknown() || alias.ValueString() == "" ||
-		slices.Contains(jwtBuiltinFacts, alias.ValueString()) || m.Facts.IsUnknown() {
+	if alias.IsNull() || alias.IsUnknown() || alias.ValueString() == "" {
 		return
 	}
-	published := slices.Clone(jwtBuiltinFacts)
-	for _, v := range m.Facts.Elements() {
-		s, ok := v.(types.String)
-		if !ok || s.IsUnknown() {
-			return
-		}
-		published = append(published, s.ValueString())
-	}
-	if !slices.Contains(published, alias.ValueString()) {
-		slices.Sort(published)
+	published, ok := publishedFacts(jwtBuiltinFacts, m.Facts)
+	if ok && !slices.Contains(published, alias.ValueString()) {
 		out.AddAttributeError(path.Root("alias_name_source"), "Invalid alias_name_source",
 			fmt.Sprintf("%q is not a fact this mount publishes: %s. Publish it with facts first.",
 				alias.ValueString(), strings.Join(published, ", ")))

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math/rand/v2"
-	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -31,10 +30,7 @@ const deleteTimeout = 2 * time.Minute
 // half-way is cleaned up the same. Without TF_ACC, it skips the test.
 func Namespace(t *testing.T) string {
 	t.Helper()
-	// As resource.Test does: the unit tests run without a server.
-	if os.Getenv("TF_ACC") == "" {
-		t.Skip("TF_ACC is unset: an acceptance test")
-	}
+	SkipUnlessAcc(t)
 	d := signedIn(t)
 	c, err := d.Client("")
 	if err != nil {

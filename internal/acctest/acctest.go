@@ -138,6 +138,16 @@ const signInHelp = "the acceptance tests need warden server -dev and a warden lo
 	"  export WARDEN_SESSION_DIR=$(mktemp -d)\n" +
 	"  warden login -role=warden-admin"
 
+// SkipUnlessAcc skips the test without TF_ACC, as resource.Test does: the
+// unit tests run without a server. A test that calls the server before
+// resource.Test calls it first.
+func SkipUnlessAcc(t *testing.T) {
+	t.Helper()
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("TF_ACC is unset: an acceptance test")
+	}
+}
+
 // PreCheckAddress fails the test when WARDEN_ADDR is unset. It is for the
 // tests that point the provider at a session directory of their own.
 func PreCheckAddress(t *testing.T) {

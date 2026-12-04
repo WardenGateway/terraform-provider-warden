@@ -175,3 +175,28 @@ func seconds(zeroKept bool) validator.String {
 		},
 	}
 }
+
+// DurationBetween checks a duration Warden takes between min and max, both
+// included; a max of 0 sets no upper bound, a min of 0 no lower one.
+func DurationBetween(minimum, maximum time.Duration) validator.String {
+	var description string
+	switch {
+	case minimum == 0:
+		description = "a duration of at most " + FormatDuration(maximum)
+	case maximum == 0:
+		description = "a duration of at least " + FormatDuration(minimum)
+	default:
+		description = fmt.Sprintf("a duration from %s to %s", FormatDuration(minimum), FormatDuration(maximum))
+	}
+	return rule{
+		summary:     "Invalid duration",
+		description: description,
+		check: func(v string) string {
+			d, err := ParseDuration(v)
+			if err != nil || (d >= minimum && (maximum == 0 || d <= maximum)) {
+				return "" // the Duration type says why it doesn't parse
+			}
+			return "Warden takes " + description
+		},
+	}
+}

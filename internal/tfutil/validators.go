@@ -425,3 +425,19 @@ func HTTPSURL() validator.String {
 		},
 	}
 }
+
+// WebURL checks an absolute http:// or https:// URL with no fragment: an
+// identity provider's, a redirect URI.
+func WebURL() validator.String {
+	return rule{
+		summary:     "Invalid URL",
+		description: "an absolute http:// or https:// URL, with no fragment",
+		check: func(v string) string {
+			u, err := url.Parse(v)
+			if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Fragment != "" {
+				return "Warden takes an absolute http:// or https:// URL, with no fragment"
+			}
+			return ""
+		},
+	}
+}
