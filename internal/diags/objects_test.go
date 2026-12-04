@@ -55,3 +55,34 @@ func TestChanged(t *testing.T) {
 		t.Errorf("detail =\n%s\nwant\n%s", got, want)
 	}
 }
+
+func TestInNamespaceBeingDeleted(t *testing.T) {
+	tests := []struct {
+		namespace, objectNS, summary, detail string
+	}{
+		{"team-a/dev", "team-a/dev", "Namespace team-a/dev is being deleted",
+			"Auth mount ci is in namespace team-a/dev, which Warden is deleting with everything in it. Terraform " +
+				"removes the auth mount from the state, so the plan creates it again. A deletion that lasts has " +
+				"stopped: deleting namespace team-a/dev again starts it, as the destroy of the warden_namespace that " +
+				"manages it does."},
+		{"team-a", "team-a/dev", "Namespace team-a is being deleted",
+			"Auth mount ci is in namespace team-a/dev, inside namespace team-a, which Warden is deleting with " +
+				"everything in it. Terraform removes the auth mount from the state, so the plan creates it again. A " +
+				"deletion that lasts has stopped: deleting namespace team-a again starts it, as the destroy of the " +
+				"warden_namespace that manages it does."},
+	}
+	for _, tt := range tests {
+		var out diag.Diagnostics
+		InNamespaceBeingDeleted(&out, Object{Type: "warden_auth_jwt", Kind: "auth mount", Name: "ci",
+			Namespace: tt.objectNS, ImportID: tt.objectNS + "//ci"}, tt.namespace)
+		if len(out) != 1 || out[0].Severity() != diag.SeverityWarning {
+			t.Fatalf("diagnostics = %v, want one warning", out)
+		}
+		if got := out[0].Summary(); got != tt.summary {
+			t.Errorf("summary = %q, want %q", got, tt.summary)
+		}
+		if got := out[0].Detail(); got != tt.detail {
+			t.Errorf("detail =\n%s\nwant\n%s", got, tt.detail)
+		}
+	}
+}

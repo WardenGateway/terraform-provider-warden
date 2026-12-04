@@ -188,7 +188,7 @@ func (r *builtinPolicyResource) Read(ctx context.Context, req resource.ReadReque
 		return
 	}
 	got, err := c.Sys().GetPolicyOfTypeWithContext(ctx, builtinPolicies[o.Name], o.Name)
-	if diags.NotFound(err) {
+	if diags.NotFound(err) || inNamespaceBeingDeleted(ctx, r.data, &resp.Diagnostics, o, err) {
 		resp.State.RemoveResource(ctx)
 		return
 	}

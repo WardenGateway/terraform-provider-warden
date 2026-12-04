@@ -383,7 +383,7 @@ func (r *authMountResource[T, P]) Read(ctx context.Context, req resource.ReadReq
 		return
 	}
 	info, err := c.Sys().AuthInfoWithContext(ctx, p)
-	if diags.NotFound(err) {
+	if diags.NotFound(err) || inNamespaceBeingDeleted(ctx, r.data, &resp.Diagnostics, o, err) {
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -403,8 +403,8 @@ func (r *authMountResource[T, P]) Read(ctx context.Context, req resource.ReadReq
 	}
 
 	res, err := wardenapi.ReadPath(ctx, c, "auth/"+p+"/config")
-	if diags.NotFound(err) {
-		// Disabled between the two reads.
+	if diags.NotFound(err) || inNamespaceBeingDeleted(ctx, r.data, &resp.Diagnostics, o, err) {
+		// Disabled between the two reads, or its namespace being deleted.
 		resp.State.RemoveResource(ctx)
 		return
 	}

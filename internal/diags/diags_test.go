@@ -1,9 +1,12 @@
 package diags
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -539,6 +542,53 @@ func TestNotFound(t *testing.T) {
 		if got := NotFound(tt.err); got != tt.want {
 			t.Errorf("%s: NotFound = %v, want %v", tt.name, got, tt.want)
 		}
+	}
+}
+
+func TestConflict(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "Warden's 409", err: respErr("GET", "sys/auth/ci", 409, nil, `namespace "team-a/" is being created or deleted`), want: true},
+		{name: "wrapped", err: fmt.Errorf("reading: %w", respErr("GET", "sys/auth/ci", 409, nil, "conflict")), want: true},
+		{name: "a proxy's 409", err: &api.ResponseError{StatusCode: 409, RawError: true, Errors: []string{"<html>Conflict</html>"}}},
+		{name: "404", err: respErr("GET", "sys/auth/ci", 404, nil, "no handler for path")},
+		{name: "nil"},
+	}
+	for _, tt := range tests {
+		if got := Conflict(tt.err); got != tt.want {
+			t.Errorf("%s: Conflict = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+// noSignIn presents no credential: the test server checks none.
+type noSignIn struct{}
+
+func (noSignIn) Method() string        { return "test" }
+func (noSignIn) TLS(*api.Config) error { return nil }
+func (noSignIn) Attach(context.Context, *api.Client, string, string) (*wardenclient.Credential, error) {
+	return &wardenclient.Credential{}, nil
+}
+
+// The api reads Warden's refusal of a request inside a namespace being
+// deleted, the body a dev server answered, as Warden's own 409.
+func TestConflictFromTheServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"errors":["namespace \"team-a/\" is being created or deleted"]}`)
+	}))
+	defer srv.Close()
+	base, err := wardenclient.New(wardenclient.Settings{Address: srv.URL}, noSignIn{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = base.Client.Sys().AuthInfoWithContext(context.Background(), "ci")
+	if !Conflict(err) {
+		t.Fatalf("Conflict(%v) = false, want true", err)
 	}
 }
 

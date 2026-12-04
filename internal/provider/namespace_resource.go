@@ -75,7 +75,8 @@ func (r *namespaceResource) Schema(ctx context.Context, _ resource.SchemaRequest
 			"Guard one that matters with `lifecycle { prevent_destroy = true }`. Warden refuses to delete a namespace " +
 			"that has child namespaces.\n\n" +
 			"Changing `path` replaces the namespace. A namespace being deleted outside Terraform is replaced: the " +
-			"destroy waits for the deletion, then the create makes it again.",
+			"destroy waits for the deletion, then the create makes it again. The resources inside it leave the " +
+			"state with a warning, and are created again after it.",
 		Attributes: map[string]schema.Attribute{
 			"path": schema.StringAttribute{
 				MarkdownDescription: "The namespace's path, relative to the provider's namespace: `team-a`, or " +

@@ -42,6 +42,22 @@ func AlreadyExists(out *diag.Diagnostics, o Object) {
 			capitalize(o.Kind), o.Name, o.where(), o.Type, o.ImportID, o.Type))
 }
 
+// InNamespaceBeingDeleted reports a Read Warden refused because namespace,
+// the object's or a parent of it, is being deleted: Read removes the object
+// from the state, since the deletion removes it from Warden. Both namespaces
+// are relative to the provider's.
+func InNamespaceBeingDeleted(out *diag.Diagnostics, o Object, namespace string) {
+	where := o.where()
+	if namespace != o.Namespace {
+		where += ", inside namespace " + namespace
+	}
+	out.AddWarning("Namespace "+namespace+" is being deleted",
+		fmt.Sprintf("%s %s is %s, which Warden is deleting with everything in it. Terraform removes the %s from "+
+			"the state, so the plan creates it again. A deletion that lasts has stopped: deleting namespace %s again "+
+			"starts it, as the destroy of the warden_namespace that manages it does.",
+			capitalize(o.Kind), o.Name, where, o.Kind, namespace))
+}
+
 // Changed reports a write Warden refused because the object changed after
 // Terraform read it: applying the plan would have overwritten a change the
 // plan did not show.

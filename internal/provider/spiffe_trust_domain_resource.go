@@ -333,7 +333,7 @@ func (r *spiffeTrustDomainResource) Read(ctx context.Context, req resource.ReadR
 	}
 	// A 404 is the trust domain gone, or its mount.
 	res, err := wardenapi.ReadPath(ctx, c, state.path())
-	if diags.NotFound(err) {
+	if diags.NotFound(err) || inNamespaceBeingDeleted(ctx, r.data, &resp.Diagnostics, o, err) {
 		resp.State.RemoveResource(ctx)
 		return
 	}

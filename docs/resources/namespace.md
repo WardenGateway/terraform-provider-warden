@@ -5,7 +5,7 @@ subcategory: ""
 description: |-
   A Warden namespace: a tenant with its own mounts, policies, roles, groups, entities and credentials.
   Destroying a namespace destroys everything in it, what Terraform doesn't manage included: Warden deletes the namespace's contents in the background, and the destroy waits until the namespace is gone. Guard one that matters with lifecycle { prevent_destroy = true }. Warden refuses to delete a namespace that has child namespaces.
-  Changing path replaces the namespace. A namespace being deleted outside Terraform is replaced: the destroy waits for the deletion, then the create makes it again.
+  Changing path replaces the namespace. A namespace being deleted outside Terraform is replaced: the destroy waits for the deletion, then the create makes it again. The resources inside it leave the state with a warning, and are created again after it.
 ---
 
 # warden_namespace (Resource)
@@ -14,7 +14,7 @@ A Warden namespace: a tenant with its own mounts, policies, roles, groups, entit
 
 **Destroying a namespace destroys everything in it**, what Terraform doesn't manage included: Warden deletes the namespace's contents in the background, and the destroy waits until the namespace is gone. Guard one that matters with `lifecycle { prevent_destroy = true }`. Warden refuses to delete a namespace that has child namespaces.
 
-Changing `path` replaces the namespace. A namespace being deleted outside Terraform is replaced: the destroy waits for the deletion, then the create makes it again.
+Changing `path` replaces the namespace. A namespace being deleted outside Terraform is replaced: the destroy waits for the deletion, then the create makes it again. The resources inside it leave the state with a warning, and are created again after it.
 
 ## Example Usage
 
