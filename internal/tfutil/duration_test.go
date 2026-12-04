@@ -78,3 +78,22 @@ func TestDurationType(t *testing.T) {
 		t.Error("Equal compares the spelling, as the framework expects; semantic equality is separate")
 	}
 }
+
+func TestDurationRead(t *testing.T) {
+	tests := []struct{ read, want string }{
+		{"1h0m0s", "1h"},
+		{"1h30m0s", "1h30m"},
+		{"15m0s", "15m"},
+		{"1m30s", "1m30s"},
+		{"720h0m0s", "720h"},
+		{"10h0m5s", "10h0m5s"},
+		{"0s", "0s"},
+		{"500ms", "500ms"},
+		{"not a duration", "not a duration"},
+	}
+	for _, tt := range tests {
+		if got := DurationRead(tt.read).ValueString(); got != tt.want {
+			t.Errorf("DurationRead(%q) = %q, want %q", tt.read, got, tt.want)
+		}
+	}
+}

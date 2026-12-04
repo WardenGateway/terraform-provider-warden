@@ -301,3 +301,23 @@ func NoSurroundingSpace() validator.String {
 		},
 	}
 }
+
+// GoDuration checks a duration a method parses with Go's time.ParseDuration
+// and returns as written: "30m", "1h30m", "500ms". Unlike Duration, it takes
+// no days and no plain number of seconds.
+func GoDuration() validator.String {
+	return rule{
+		summary:     "Invalid duration",
+		description: "a Go duration, such as 30s, 15m or 1h30m",
+		check: func(v string) string {
+			d, err := time.ParseDuration(v)
+			switch {
+			case err != nil:
+				return "write it as a Go duration, with its unit, such as 30s, 15m or 1h30m: no days, no plain number"
+			case d < 0:
+				return "a duration can't be negative"
+			}
+			return ""
+		},
+	}
+}
