@@ -292,19 +292,10 @@ func jwtKeySourceRule(m *authJWTModel, out *diag.Diagnostics) {
 	}
 }
 
-// jwtAudiencesRule: a mount that admits agents binds an audience
-// (auth/helper/admit.go RequireAgentAudiences). entity_kind left out is
-// agent.
+// jwtAudiencesRule: agentAudiencesRule, for tokens.
 func jwtAudiencesRule(m *authJWTModel, out *diag.Diagnostics) {
-	if m.EntityKind.IsUnknown() || m.EntityKind.ValueString() == "human" || m.BoundAudiences.IsUnknown() {
-		return
-	}
-	if len(m.BoundAudiences.Elements()) == 0 {
-		out.AddAttributeError(path.Root("bound_audiences"), "Audiences required",
-			"A mount that admits agents, as entity_kind \"agent\" (the default) does, needs bound_audiences: the "+
-				"audiences tokens for Warden carry. Without them, a token the issuer minted for any other service "+
-				"would be admitted. Set bound_audiences, or entity_kind = \"human\" for a mount that admits users.")
-	}
+	agentAudiencesRule(m.EntityKind, m.BoundAudiences, "the audiences tokens for Warden carry. Without them, a "+
+		"token the issuer minted for any other service would be admitted.", out)
 }
 
 // jwtAliasRule: alias_name_source names a fact the mount publishes, a

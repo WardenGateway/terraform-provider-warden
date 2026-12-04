@@ -56,9 +56,12 @@ func newFakeKube(t *testing.T) *fakeKube {
 	return k
 }
 
-// caPEM is the certificate of the server's TLS, which is its own CA.
-func (k *fakeKube) caPEM() string {
-	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: k.Certificate().Raw}))
+// caPEM is the server's CA.
+func (k *fakeKube) caPEM() string { return tlsCAPEM(k.Server) }
+
+// tlsCAPEM is the certificate of a test server's TLS, which is its own CA.
+func tlsCAPEM(srv *httptest.Server) string {
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
 }
 
 // reviewedWith signs a workload in at the mount k8s of namespace ns and
