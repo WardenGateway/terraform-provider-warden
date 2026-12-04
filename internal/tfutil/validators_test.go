@@ -76,6 +76,12 @@ func TestValidators(t *testing.T) {
 		{"ClaimsObject", ClaimsObject(),
 			[]string{`{}`, `{"repository":"acme/api"}`, `{"n":1,"ok":true,"s":"x"}`},
 			[]string{``, `null`, `[]`, `"x"`, `{"a":["x"]}`, `{"a":{"b":"c"}}`, `{"a":null}`, `{`}},
+		{"TrustDomainName", TrustDomainName(),
+			[]string{"prod.example.org", "example", "a_b-c.d", "_x"},
+			[]string{"", "Prod.example.org", "spiffe://prod.example.org", "prod.example.org/", "-a", "a.", "a b", "a:8443"}},
+		{"HTTPSURL", HTTPSURL(),
+			[]string{"https://example.org/bundle", "https://127.0.0.1:8443"},
+			[]string{"", "http://example.org", "https://", "example.org", "https:///x"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -126,6 +132,10 @@ func TestValidatorMessages(t *testing.T) {
 		{NotZeroSeconds(), "90.5s", `"90.5s" can't be used: Warden keeps it in whole seconds and would cut the fraction.`},
 		{ClaimsObject(), `{"groups":["admins"]}`, `"{\"groups\":[\"admins\"]}" can't be used: the value of "groups" ` +
 			`is a list; Warden matches a claim only against a string, a number or a boolean, so no token would match.`},
+		{TrustDomainName(), "spiffe://prod.example.org", `"spiffe://prod.example.org" can't be used: the name is the ` +
+			`trust domain's alone, with no spiffe://: write "prod.example.org".`},
+		{TrustDomainName(), "Prod.Example.org", `"Prod.Example.org" can't be used: a trust domain's name is in lower ` +
+			`case; write "prod.example.org".`},
 		{ClaimsObject(), `["a"]`, `"[\"a\"]" can't be used: write a JSON object with jsonencode, such as ` +
 			`jsonencode({ repository = "acme/api" }).`},
 	}

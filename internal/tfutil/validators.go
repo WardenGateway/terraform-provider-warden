@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -375,4 +376,52 @@ func jsonKind(v any) string {
 		return "a list"
 	}
 	return "an object"
+}
+
+// trustDomainRegex is a SPIFFE trust domain's name as Warden's path takes
+// it: the characters go-spiffe allows, lower-case letters, digits, ".", "-"
+// and "_" (spiffeid.TrustDomainFromString), starting and ending with a
+// letter, digit or "_" (framework.GenericNameRegex).
+var trustDomainRegex = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?$`)
+
+const trustDomainRule = `a trust domain's name is lower-case letters, digits, ".", "-" and "_", starting and ` +
+	`ending with a letter, digit or "_", such as "prod.example.org"`
+
+// TrustDomainName checks a SPIFFE trust domain's name. Warden would take
+// spiffe://prod.example.org for prod.example.org in a body, but not in the
+// path the provider writes to, so the name is refused with its scheme.
+func TrustDomainName() validator.String {
+	return rule{
+		summary:     "Invalid trust domain",
+		description: trustDomainRule,
+		check: func(v string) string {
+			if rest, ok := strings.CutPrefix(v, "spiffe://"); ok && trustDomainRegex.MatchString(strings.TrimSuffix(rest, "/")) {
+				return fmt.Sprintf("the name is the trust domain's alone, with no spiffe://: write %q",
+					strings.TrimSuffix(rest, "/"))
+			}
+			if trustDomainRegex.MatchString(v) {
+				return ""
+			}
+			if lower := strings.ToLower(v); trustDomainRegex.MatchString(lower) {
+				return fmt.Sprintf("a trust domain's name is in lower case; write %q", lower)
+			}
+			return trustDomainRule
+		},
+	}
+}
+
+// HTTPSURL checks an https:// URL with a host, as Warden requires of an
+// endpoint it fetches from.
+func HTTPSURL() validator.String {
+	return rule{
+		summary:     "Invalid URL",
+		description: "an https:// URL",
+		check: func(v string) string {
+			u, err := url.Parse(v)
+			if err != nil || u.Scheme != "https" || u.Host == "" {
+				return "Warden takes an https:// URL with a host only"
+			}
+			return ""
+		},
+	}
 }

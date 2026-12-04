@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -38,6 +39,7 @@ var authResources = map[string]string{
 	"cert":       "warden_auth_cert",
 	"jwt":        "warden_auth_jwt",
 	"kubernetes": "warden_auth_kubernetes",
+	"spiffe":     "warden_auth_spiffe",
 }
 
 // authMethod is what one warden_auth_<method> adds to the auth mount every
@@ -171,24 +173,32 @@ func (r *authMountResource[T, P]) Schema(_ context.Context, _ resource.SchemaReq
 	}
 	maps.Copy(attrs, r.method.Attributes)
 	resp.Schema = schema.Schema{
-		MarkdownDescription: r.method.Description + "\n\n" + authMountPage,
+		MarkdownDescription: r.method.Description + "\n\n" + authMountPage(attrs),
 		Attributes:          attrs,
 	}
 }
 
 // authMountPage is what every auth mount's page says after the method's own.
-const authMountPage = "Terraform enables the mount, then writes its config with every attribute: one left out is " +
-	"written as its default, so removing a line resets the setting.\n\n" +
-	"**Replacing an auth mount is never harmless.** Changing `path` or `namespace` disables the mount and " +
-	"enables a new one, with a new accessor: every ticket the old one issued is refused, and an `auto_auth_path` " +
-	"that named it names nothing until it is written again. Warden refuses to disable a mount while native " +
-	"identities are claimed on it, so the replacement fails until they are released. Guard a mount that " +
-	"matters:\n\n" +
-	"```terraform\nlifecycle {\n  prevent_destroy = true\n}\n```\n\n" +
-	"Changing how the mount derives native identities (`entity_kind`, `alias_name_source`, or the `facts` " +
-	"behind the alias) is refused too while identities are claimed on it: release or move them first.\n\n" +
-	"A mount the server's bootstrap block declares can be imported and read, but Warden refuses every change to " +
-	"it: change it in the server config."
+// attrs are the resource's: a method whose alias is fixed has no
+// alias_name_source.
+func authMountPage(attrs map[string]schema.Attribute) string {
+	derive := "`entity_kind`, `alias_name_source`, or the `facts` behind the alias"
+	if _, ok := attrs["alias_name_source"]; !ok {
+		derive = "`entity_kind`, or the `facts` behind the alias"
+	}
+	return "Terraform enables the mount, then writes its config with every attribute: one left out is " +
+		"written as its default, so removing a line resets the setting.\n\n" +
+		"**Replacing an auth mount is never harmless.** Changing `path` or `namespace` disables the mount and " +
+		"enables a new one, with a new accessor: every ticket the old one issued is refused, and an `auto_auth_path` " +
+		"that named it names nothing until it is written again. Warden refuses to disable a mount while native " +
+		"identities are claimed on it, so the replacement fails until they are released. Guard a mount that " +
+		"matters:\n\n" +
+		"```terraform\nlifecycle {\n  prevent_destroy = true\n}\n```\n\n" +
+		"Changing how the mount derives native identities (" + derive + ") is refused too while identities are " +
+		"claimed on it: release or move them first.\n\n" +
+		"A mount the server's bootstrap block declares can be imported and read, but Warden refuses every change to " +
+		"it: change it in the server config."
+}
 
 func (r *authMountResource[T, P]) IdentitySchema(_ context.Context, _ resource.IdentitySchemaRequest, resp *resource.IdentitySchemaResponse) {
 	resp.IdentitySchema = tfutil.IdentitySchema(true, map[string]string{
@@ -633,6 +643,21 @@ func authAliasNameSource(def, which string, allowed ...string) schema.StringAttr
 	return a
 }
 
+// agentAudiencesRule: a mount that admits agents binds an audience
+// (auth/helper/admit.go RequireAgentAudiences). entity_kind left out is
+// agent. why says, as sentences, what the audiences are and what they keep
+// out.
+func agentAudiencesRule(kind types.String, audiences types.List, why string, out *diag.Diagnostics) {
+	if kind.IsUnknown() || kind.ValueString() == "human" || audiences.IsUnknown() {
+		return
+	}
+	if len(audiences.Elements()) == 0 {
+		out.AddAttributeError(path.Root("bound_audiences"), "Audiences required",
+			"A mount that admits agents, as entity_kind \"agent\" (the default) does, needs bound_audiences: "+why+
+				" Set bound_audiences, or entity_kind = \"human\" for a mount that admits users.")
+	}
+}
+
 // backtickList writes vs as Markdown code, joined with commas and a final
 // "or".
 func backtickList(vs []string) string {
@@ -646,9 +671,10 @@ func backtickList(vs []string) string {
 	return strings.Join(quoted[:len(quoted)-1], ", ") + " or " + quoted[len(quoted)-1]
 }
 
-// configRead reads the values of auth/<path>/config. A mount never
-// configured reads {}: a key the read lacks is null, so the plan writes the
-// config. A value of another type than the provider expects is an error.
+// configRead reads the values of a read: auth/<path>/config, a trust domain.
+// A mount never configured reads {}: a key the read lacks is null, so the
+// plan writes the config. A value of another type than the provider expects
+// is an error.
 type configRead struct {
 	data   map[string]any
 	action string
@@ -686,6 +712,21 @@ func (r *configRead) Bool(key string) types.Bool {
 		return types.BoolNull()
 	}
 	return types.BoolValue(b)
+}
+
+// Int64 is key's integer, null when the read lacks it.
+func (r *configRead) Int64(key string) types.Int64 {
+	v, ok := r.data[key]
+	if !ok || v == nil {
+		return types.Int64Null()
+	}
+	if n, ok := v.(json.Number); ok {
+		if i, err := n.Int64(); err == nil {
+			return types.Int64Value(i)
+		}
+	}
+	r.unexpected(key, v, "an integer")
+	return types.Int64Null()
 }
 
 // Duration is key's duration, in its shortest form, null when the read lacks
