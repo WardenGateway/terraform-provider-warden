@@ -7,7 +7,7 @@ require (
 	github.com/hashicorp/terraform-plugin-go v0.31.0
 	github.com/hashicorp/terraform-plugin-log v0.11.0
 	github.com/hashicorp/terraform-plugin-testing v1.16.0
-	github.com/stephnangue/warden/api v0.0.0-20261203120936-5ea2c0c66071
+	github.com/stephnangue/warden/api v0.0.0-20261204120725-1a2b3b344502
 )
 
 require (
