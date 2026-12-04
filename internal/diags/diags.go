@@ -83,6 +83,38 @@ func AddWarnings(out *diag.Diagnostics, action string, warnings []string) {
 	}
 }
 
+// AddSettingsWarnings maps the warnings of a write of settings the
+// configuration passes through, such as a provider mount's config: a key the
+// server ignored is the configuration's mistake, not the provider's. of names
+// what was written: "a rest mount's config".
+func AddSettingsWarnings(out *diag.Diagnostics, action, of string, warnings []string) {
+	var others []string
+	for _, w := range warnings {
+		list, ok := strings.CutPrefix(w, ignoredPrefix)
+		if !ok {
+			others = append(others, w)
+			continue
+		}
+		keys := strings.Fields(strings.Trim(strings.TrimSpace(list), "[]"))
+		such, them := "such key", "it"
+		if len(keys) > 1 {
+			such, them = "such keys", "them"
+		}
+		out.AddError("Unknown key in config",
+			fmt.Sprintf("%sWarden ignored %s: %s has no %s. The other keys were written. Correct %s, or remove %s.",
+				lead(action), andList(keys), of, such, them, them))
+	}
+	AddWarnings(out, action, others)
+}
+
+// andList joins vs with commas and a final "and".
+func andList(vs []string) string {
+	if len(vs) < 2 {
+		return strings.Join(vs, "")
+	}
+	return strings.Join(vs[:len(vs)-1], ", ") + " and " + vs[len(vs)-1]
+}
+
 // call is what a message about a Warden call needs from the provider's Data.
 type call struct {
 	role   string
