@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -82,6 +83,15 @@ func TestValidators(t *testing.T) {
 		{"HTTPSURL", HTTPSURL(),
 			[]string{"https://example.org/bundle", "https://127.0.0.1:8443"},
 			[]string{"", "http://example.org", "https://", "example.org", "https:///x"}},
+		{"WebURL", WebURL(),
+			[]string{"https://login.example.com", "http://127.0.0.1:8400/dev/idp", "http://localhost/oidc/callback"},
+			[]string{"", "ftp://x", "localhost/cb", "https://", "http://x/cb#frag"}},
+		{"DurationBetween", DurationBetween(5*time.Minute, 8*time.Hour),
+			[]string{"5m", "1h", "8h", "300", "not a duration"}, // the Duration type refuses the last
+			[]string{"4m59s", "8h1s", "1d"}},
+		{"DurationBetween, at most", DurationBetween(0, 8*time.Hour),
+			[]string{"1s", "8h"},
+			[]string{"9h"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -136,6 +146,9 @@ func TestValidatorMessages(t *testing.T) {
 			`trust domain's alone, with no spiffe://: write "prod.example.org".`},
 		{TrustDomainName(), "Prod.Example.org", `"Prod.Example.org" can't be used: a trust domain's name is in lower ` +
 			`case; write "prod.example.org".`},
+		{DurationBetween(5*time.Minute, 8*time.Hour), "1m", `"1m" can't be used: Warden takes a duration from 5m ` +
+			`to 8h.`},
+		{DurationBetween(0, 8*time.Hour), "9h", `"9h" can't be used: Warden takes a duration of at most 8h.`},
 		{ClaimsObject(), `["a"]`, `"[\"a\"]" can't be used: write a JSON object with jsonencode, such as ` +
 			`jsonencode({ repository = "acme/api" }).`},
 	}

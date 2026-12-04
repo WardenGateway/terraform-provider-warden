@@ -145,6 +145,7 @@ func (p *WardenProvider) Resources(_ context.Context) []func() resource.Resource
 		NewAuthCertResource,
 		NewAuthJWTResource,
 		NewAuthKubernetesResource,
+		NewAuthOIDCResource,
 		NewAuthSPIFFEResource,
 		NewBuiltinPolicyResource,
 		NewNamespaceResource,
