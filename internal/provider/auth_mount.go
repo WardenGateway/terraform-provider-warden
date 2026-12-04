@@ -36,6 +36,7 @@ var authMountImport = tfutil.ImportFormat{Object: "path", Example: "team-a//ci"}
 // manages, for the message of an import of a mount of another type.
 var authResources = map[string]string{
 	"cert": "warden_auth_cert",
+	"jwt":  "warden_auth_jwt",
 }
 
 // authMethod is what one warden_auth_<method> adds to the auth mount every
@@ -54,6 +55,9 @@ type authMethod struct {
 	// among them where the method has them (authEntityKind,
 	// authAliasNameSource).
 	Attributes map[string]schema.Attribute
+	// ConfigValidators check what ties the method's attributes together,
+	// offline.
+	ConfigValidators []resource.ConfigValidator
 }
 
 // resourceType is the method's resource type: warden_auth_cert.
@@ -191,6 +195,10 @@ func (r *authMountResource[T, P]) IdentitySchema(_ context.Context, _ resource.I
 	})
 }
 
+func (r *authMountResource[T, P]) ConfigValidators(context.Context) []resource.ConfigValidator {
+	return r.method.ConfigValidators
+}
+
 func (r *authMountResource[T, P]) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
 	r.data = providerData(req.ProviderData, &resp.Diagnostics)
 }
@@ -209,6 +217,17 @@ func configOf(ctx context.Context, m authModel) (map[string]any, diag.Diagnostic
 	}
 	cfg["facts"] = facts
 	return cfg, d
+}
+
+// stringList is l's elements, as a config write sends a list: empty, never
+// nil, for a null or empty list, so the write clears what Warden has.
+func stringList(ctx context.Context, l types.List) ([]string, diag.Diagnostics) {
+	out := []string{}
+	if l.IsNull() || l.IsUnknown() {
+		return out, nil
+	}
+	d := l.ElementsAs(ctx, &out, false)
+	return out, d
 }
 
 func (r *authMountResource[T, P]) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -547,18 +566,16 @@ func authEntityKind() schema.StringAttribute {
 }
 
 // authAliasNameSource is the alias_name_source attribute of a method that
-// has one. def is the fact an empty value stands for; allowed, when the
-// method limits them, the facts it may name.
-func authAliasNameSource(def string, allowed ...string) schema.StringAttribute {
-	desc := "The fact whose first value is a credential's native identity, its alias"
-	if len(allowed) > 0 {
-		desc += ": " + backtickList(allowed)
-	}
+// has one. def is the fact an empty value stands for; which says what it may
+// name, in Markdown; allowed, when the method limits it to a fixed list, the
+// facts it may name.
+func authAliasNameSource(def, which string, allowed ...string) schema.StringAttribute {
 	a := schema.StringAttribute{
-		MarkdownDescription: desc + ". Left out, `" + def + "`. Applies to credentials admitted after the change.",
-		Optional:            true,
-		Computed:            true,
-		Default:             stringdefault.StaticString(""),
+		MarkdownDescription: "The fact whose first value is a credential's native identity, its alias: " + which +
+			". Left out, `" + def + "`. Applies to credentials admitted after the change.",
+		Optional: true,
+		Computed: true,
+		Default:  stringdefault.StaticString(""),
 	}
 	if len(allowed) > 0 {
 		a.Validators = []validator.String{stringvalidator.OneOf(allowed...)}
@@ -615,6 +632,44 @@ func (r *configRead) Duration(key string) tfutil.Duration {
 		return tfutil.DurationNull()
 	}
 	return tfutil.DurationRead(s.ValueString())
+}
+
+// List is key's list of strings, nil when the read lacks it or it is null:
+// Warden returns an empty list as null.
+func (r *configRead) List(key string) []string {
+	v, ok := r.data[key]
+	if !ok || v == nil {
+		return nil
+	}
+	l, ok := v.([]any)
+	if !ok {
+		r.unexpected(key, v, "a list of strings")
+		return nil
+	}
+	out := make([]string, len(l))
+	for i, e := range l {
+		s, ok := e.(string)
+		if !ok {
+			r.unexpected(fmt.Sprintf("%s[%d]", key, i), e, "a string")
+			return nil
+		}
+		out[i] = s
+	}
+	return out
+}
+
+// Map is key's JSON object, nil when the read lacks it or it is null.
+func (r *configRead) Map(key string) map[string]any {
+	v, ok := r.data[key]
+	if !ok || v == nil {
+		return nil
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		r.unexpected(key, v, "an object")
+		return nil
+	}
+	return m
 }
 
 // StringMap is key's map of strings, nil when the read lacks it or it is

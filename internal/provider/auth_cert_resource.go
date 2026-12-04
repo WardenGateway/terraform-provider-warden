@@ -14,9 +14,10 @@ import (
 )
 
 var (
-	_ resource.ResourceWithConfigure   = &authMountResource[authCertModel, *authCertModel]{}
-	_ resource.ResourceWithIdentity    = &authMountResource[authCertModel, *authCertModel]{}
-	_ resource.ResourceWithImportState = &authMountResource[authCertModel, *authCertModel]{}
+	_ resource.ResourceWithConfigure        = &authMountResource[authCertModel, *authCertModel]{}
+	_ resource.ResourceWithIdentity         = &authMountResource[authCertModel, *authCertModel]{}
+	_ resource.ResourceWithImportState      = &authMountResource[authCertModel, *authCertModel]{}
+	_ resource.ResourceWithConfigValidators = &authMountResource[authCertModel, *authCertModel]{}
 )
 
 // The certificate fields a cert mount takes its principal and its alias
@@ -35,7 +36,7 @@ func NewAuthCertResource() resource.Resource {
 			"`{ ou = \"team\" }` publishes the certificate's OU as the fact `team`.",
 		Attributes: map[string]schema.Attribute{
 			"entity_kind":       authEntityKind(),
-			"alias_name_source": authAliasNameSource("cn", certIdentityFields...),
+			"alias_name_source": authAliasNameSource("cn", backtickList(certIdentityFields), certIdentityFields...),
 			"trusted_ca_pem": schema.StringAttribute{
 				MarkdownDescription: "The PEM certificates of the CAs a client certificate must chain to, one or " +
 					"more. With more than one, Warden warns when the alias is the common name: two CAs can issue " +

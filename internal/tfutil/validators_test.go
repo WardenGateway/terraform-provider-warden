@@ -67,6 +67,15 @@ func TestValidators(t *testing.T) {
 		{"NotZeroSeconds", NotZeroSeconds(),
 			[]string{"1s", "15m", "7d", "3600", "an hour"}, // the Duration type refuses the last
 			[]string{"0s", "0", "-1h", "1500ms"}},
+		{"WholeSeconds", WholeSeconds(),
+			[]string{"0s", "0", "1s", "15m", "7d"},
+			[]string{"-1h", "1500ms"}},
+		{"NotBlank", NotBlank(),
+			[]string{"warden", " a ", "-----BEGIN PUBLIC KEY-----\n"},
+			[]string{"", " ", "\n"}},
+		{"ClaimsObject", ClaimsObject(),
+			[]string{`{}`, `{"repository":"acme/api"}`, `{"n":1,"ok":true,"s":"x"}`},
+			[]string{``, `null`, `[]`, `"x"`, `{"a":["x"]}`, `{"a":{"b":"c"}}`, `{"a":null}`, `{`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -115,6 +124,10 @@ func TestValidatorMessages(t *testing.T) {
 		{NotZeroSeconds(), "0s", `"0s" can't be used: Warden replaces a zero with its default; leave the attribute ` +
 			`out for the default.`},
 		{NotZeroSeconds(), "90.5s", `"90.5s" can't be used: Warden keeps it in whole seconds and would cut the fraction.`},
+		{ClaimsObject(), `{"groups":["admins"]}`, `"{\"groups\":[\"admins\"]}" can't be used: the value of "groups" ` +
+			`is a list; Warden matches a claim only against a string, a number or a boolean, so no token would match.`},
+		{ClaimsObject(), `["a"]`, `"[\"a\"]" can't be used: write a JSON object with jsonencode, such as ` +
+			`jsonencode({ repository = "acme/api" }).`},
 	}
 	for _, tt := range tests {
 		if got := validate(t, tt.validator, types.StringValue(tt.value)); got != tt.want {

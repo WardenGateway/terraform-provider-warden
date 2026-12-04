@@ -2,8 +2,11 @@ package tfutil
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -320,4 +323,56 @@ func GoDuration() validator.String {
 			return ""
 		},
 	}
+}
+
+// NotBlank checks a list element Warden keeps even when it is empty or
+// blank, and that can never match anything then: an audience, a key.
+func NotBlank() validator.String {
+	return rule{
+		summary:     "Invalid value",
+		description: "a value that is not empty or blank",
+		check: func(v string) string {
+			if strings.TrimSpace(v) == "" {
+				return "an empty or blank value can never match: remove it"
+			}
+			return ""
+		},
+	}
+}
+
+// ClaimsObject checks claims a token must carry, as JSON: an object whose
+// values are strings, numbers or booleans. Warden stores any JSON value, but
+// matches a claim only against those three, type by type
+// (auth/method/jwt/helper.go claimValuesEqual): a list, an object or null
+// would refuse every token.
+func ClaimsObject() validator.String {
+	return rule{
+		summary:     "Invalid claims",
+		description: "a JSON object of strings, numbers and booleans, written with jsonencode",
+		check: func(v string) string {
+			var claims map[string]any
+			if err := json.Unmarshal([]byte(v), &claims); err != nil || claims == nil {
+				return "write a JSON object with jsonencode, such as jsonencode({ repository = \"acme/api\" })"
+			}
+			for _, name := range slices.Sorted(maps.Keys(claims)) {
+				switch claims[name].(type) {
+				case string, float64, bool:
+				default:
+					return fmt.Sprintf("the value of %q is %s; Warden matches a claim only against a string, a "+
+						"number or a boolean, so no token would match", name, jsonKind(claims[name]))
+				}
+			}
+			return ""
+		},
+	}
+}
+
+func jsonKind(v any) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case []any:
+		return "a list"
+	}
+	return "an object"
 }

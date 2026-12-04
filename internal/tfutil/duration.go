@@ -142,15 +142,29 @@ func FormatDuration(d time.Duration) string {
 // zero: a token_ttl. Zero, a fraction of a second and a negative duration
 // would each be stored as another value, or make no sense.
 func NotZeroSeconds() validator.String {
+	return seconds(false)
+}
+
+// WholeSeconds is NotZeroSeconds for a duration whose zero Warden keeps: a
+// max_age, where 0s is no limit.
+func WholeSeconds() validator.String {
+	return seconds(true)
+}
+
+func seconds(zeroKept bool) validator.String {
+	description := "a duration of at least 1s, in whole seconds"
+	if zeroKept {
+		description = "a duration in whole seconds, 0s or more"
+	}
 	return rule{
 		summary:     "Invalid duration",
-		description: "a duration of at least 1s, in whole seconds",
+		description: description,
 		check: func(v string) string {
 			d, err := ParseDuration(v)
 			switch {
 			case err != nil:
 				return "" // the Duration type says why
-			case d == 0:
+			case d == 0 && !zeroKept:
 				return "Warden replaces a zero with its default; leave the attribute out for the default"
 			case d < 0:
 				return "a duration can't be negative"
