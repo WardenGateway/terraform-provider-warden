@@ -13,6 +13,11 @@ updates:
       "terraform-plugin":
         patterns:
           - "github.com/hashicorp/terraform-plugin-*"
+    ignore:
+      # Moved by hand, with WARDEN_COMMIT in the test workflow: CI builds the
+      # Warden the api comes from. Warden tags its releases v0.22.0, not
+      # api/v0.22.0, so Go finds no version of the api module to update to.
+      - dependency-name: "github.com/stephnangue/warden/api"
   - package-ecosystem: "gomod"
     directory: "/tools"
     schedule:
