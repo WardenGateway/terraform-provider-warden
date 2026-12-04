@@ -98,6 +98,11 @@ func (d *Data) ServerAtLeast(minimum string) bool {
 	return serverAtLeast(d.version, minimum)
 }
 
+// ServerVersion is the version the server reported in Configure, as it
+// reported it: "0.23.1", a "dev" build. A message names it when a gate
+// refuses.
+func (d *Data) ServerVersion() string { return d.version }
+
 // RelativeNamespaceError is a resource's namespace the provider refuses.
 type RelativeNamespaceError struct {
 	// Namespace is the resource's, as written.

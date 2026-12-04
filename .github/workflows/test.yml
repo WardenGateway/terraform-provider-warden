@@ -170,7 +170,7 @@ jobs:
         env:
           TF_LOG: TRACE
           TF_ACC_LOG_PATH: ${{ runner.temp }}/acc.log
-        run: go test -v -count=1 -timeout 15m ./internal/provider/
+        run: go test -v -count=1 -timeout 15m ./internal/provider/ ./internal/acctest/
       # The run logged everything at TRACE: neither session's ticket nor key
       # may be in it. The check fails, rather than passes, on a log that
       # holds no Warden request, since it would prove nothing.

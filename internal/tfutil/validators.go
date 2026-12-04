@@ -1,0 +1,299 @@
+package tfutil
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+)
+
+// rule is a string validator that repeats one of the server's rules, so a
+// value the server would refuse or change fails in terraform validate,
+// offline. check returns why a value is refused, "" when it is accepted.
+type rule struct {
+	summary     string
+	description string
+	check       func(string) string
+}
+
+var _ validator.String = rule{}
+
+func (r rule) Description(context.Context) string         { return r.description }
+func (r rule) MarkdownDescription(context.Context) string { return r.description }
+
+func (r rule) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	v := req.ConfigValue.ValueString()
+	if why := r.check(v); why != "" {
+		resp.Diagnostics.AddAttributeError(req.Path, r.summary, fmt.Sprintf("%q can't be used: %s.", v, why))
+	}
+}
+
+// The name of a sys/ object: a role, a group, an entity, a credential
+// source or spec (core/role_store.go, framework.GenericNameRegex).
+var objectNameRegex = regexp.MustCompile(`^[A-Za-z0-9_]([A-Za-z0-9_.-]*[A-Za-z0-9_])?$`)
+
+const objectNameRule = `a name is letters, digits, "_", "-" and ".", starting and ending with a letter, digit or "_"`
+
+func objectNameProblem(v string) string {
+	if !objectNameRegex.MatchString(v) {
+		return objectNameRule
+	}
+	return ""
+}
+
+// ObjectName checks the name of a group, an entity, a credential source or
+// a credential spec.
+func ObjectName() validator.String {
+	return rule{summary: "Invalid name", description: objectNameRule, check: objectNameProblem}
+}
+
+// builtinRolePrefix starts every built-in role, in any case: no stored role
+// may take a name there (core/role_builtin.go).
+const builtinRolePrefix = "warden-"
+
+// RoleName checks a role's own name: a name, and not one of the built-in
+// roles' (warden-…, in any case).
+func RoleName() validator.String {
+	return rule{
+		summary:     "Invalid role name",
+		description: objectNameRule + `, not starting with "warden-"`,
+		check: func(v string) string {
+			if why := objectNameProblem(v); why != "" {
+				return why
+			}
+			if len(v) >= len(builtinRolePrefix) && strings.EqualFold(v[:len(builtinRolePrefix)], builtinRolePrefix) {
+				return `names starting with "warden-", in any case, are the built-in roles', which are read-only`
+			}
+			return ""
+		},
+	}
+}
+
+// policyNameRegex is a policy name as Warden stores it: lower case
+// (logical.CanonicalPolicyName). Warden lower-cases the name it is sent,
+// which would make the state differ from the configuration, so an upper-case
+// name is refused instead.
+var policyNameRegex = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_.-]*[a-z0-9_])?$`)
+
+const policyNameRule = `a policy name is lower-case letters, digits, "_", "-" and ".", starting and ending with a letter, digit or "_"`
+
+func policyNameProblem(v string) string {
+	if policyNameRegex.MatchString(v) {
+		return ""
+	}
+	if lower := strings.ToLower(v); lower != v && policyNameRegex.MatchString(lower) {
+		return fmt.Sprintf("Warden stores policy names in lower case; write %q", lower)
+	}
+	return policyNameRule
+}
+
+// PolicyName checks the name of any policy, as a role names one.
+func PolicyName() validator.String {
+	return rule{summary: "Invalid policy name", description: policyNameRule, check: policyNameProblem}
+}
+
+// CustomPolicyName checks warden_policy's own name: a policy name, and not
+// one reserved for the built-in policies, "default" and "default-…"
+// (core/policy_builtin.go).
+func CustomPolicyName() validator.String {
+	return rule{
+		summary:     "Invalid policy name",
+		description: policyNameRule + `, not "default" nor starting with "default-"`,
+		check: func(v string) string {
+			if why := policyNameProblem(v); why != "" {
+				return why
+			}
+			if v == "default" || strings.HasPrefix(v, "default-") {
+				return `"default" and names starting with "default-" are the built-in policies: manage one with warden_builtin_policy`
+			}
+			return ""
+		},
+	}
+}
+
+// skillNameRegex is the Agent Skills naming rule (logical/skillname.go).
+var skillNameRegex = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// maxSkillNameLen is the longest skill name Warden accepts.
+const maxSkillNameLen = 64
+
+const skillNameRule = "a skill name is lower-case letters and digits, joined by single hyphens, at most 64 characters"
+
+// SkillName checks a skill's name, and a role's skill.
+func SkillName() validator.String {
+	return rule{
+		summary:     "Invalid skill name",
+		description: skillNameRule,
+		check: func(v string) string {
+			if len(v) > maxSkillNameLen || !skillNameRegex.MatchString(v) {
+				return skillNameRule
+			}
+			return ""
+		},
+	}
+}
+
+// MountPath checks a mount's own path, an auth or provider mount's, and a
+// trust domain's mount: no slash at either end, as warden auth enable
+// -path=ci takes it, and the server's rules for a new mount
+// (core/sys_backend.go ValidateMountPath, core/sys_auth.go).
+func MountPath() validator.String {
+	return rule{
+		summary:     "Invalid mount path",
+		description: `a mount path, such as "ci" or "databases/pg", with no slash at either end`,
+		check:       mountPathProblem,
+	}
+}
+
+func mountPathProblem(v string) string {
+	if strings.HasPrefix(v, "/") || strings.HasSuffix(v, "/") {
+		return fmt.Sprintf("a mount's own path has no slash at either end: write %q. Warden adds the trailing "+
+			"slash, and the resource's mount_path has it", strings.Trim(v, "/"))
+	}
+	segments := strings.Split(v, "/")
+	for _, seg := range segments {
+		if seg == "" {
+			return "it has an empty segment"
+		}
+	}
+	// Warden compares the start of the path as text, not as a segment:
+	// "authors" is refused too.
+	for _, reserved := range []string{"sys", "auth", "audit"} {
+		if strings.HasPrefix(v, reserved) {
+			return fmt.Sprintf("Warden refuses a mount path starting with %q", reserved)
+		}
+	}
+	for _, seg := range segments {
+		if seg == "role" || seg == "gateway" {
+			return fmt.Sprintf("Warden reserves the segment %q for its gateway paths", seg)
+		}
+	}
+	if strings.HasPrefix(v, "-") || strings.HasPrefix(v, "_") {
+		return `Warden refuses a mount path starting with "-" or "_"`
+	}
+	if len(segments) > 1 && segments[len(segments)-1] == "tune" {
+		return `its last segment is "tune", where Warden routes the tuning of the mount above it`
+	}
+	return ""
+}
+
+// MountRef checks an attribute that refers to a mount the way Warden names
+// one, with a trailing slash: "auth/ci/", "aws/". The referred resource's
+// mount_path is always right.
+func MountRef() validator.String {
+	return rule{
+		summary:     "Invalid mount reference",
+		description: `a mount as Warden names it, ending with a slash, such as "auth/ci/"`,
+		check: func(v string) string {
+			if !strings.HasSuffix(v, "/") {
+				return fmt.Sprintf("Warden names a mount with a trailing slash: write %q. A mount resource's "+
+					"mount_path is always right", v+"/")
+			}
+			if strings.HasPrefix(v, "/") {
+				return "a mount reference doesn't start with a slash"
+			}
+			for _, seg := range strings.Split(strings.TrimSuffix(v, "/"), "/") {
+				if seg == "" {
+					return "it has an empty segment"
+				}
+			}
+			return ""
+		},
+	}
+}
+
+// NamespacePath checks warden_namespace's path: the server's rules for a new
+// namespace (core/namespace_store.go). A namespace stored under a reserved
+// segment before it was reserved still loads, so the namespace attribute
+// (RelativeNamespace) does not refuse those.
+func NamespacePath() validator.String {
+	return rule{
+		summary:     "Invalid namespace path",
+		description: `a namespace path such as "team-a/dev", with no slash at either end`,
+		check: func(v string) string {
+			if why := relativeNamespaceProblem(v); why != "" {
+				return why
+			}
+			for _, seg := range strings.Split(v, "/") {
+				switch seg {
+				case "role", "gateway":
+					return fmt.Sprintf("Warden reserves the segment %q for its gateway paths", seg)
+				case "auth", "sys":
+					return fmt.Sprintf("Warden reserves the segment %q: the namespace above routes its %s paths there", seg, seg)
+				}
+			}
+			return ""
+		},
+	}
+}
+
+// RelativeNamespace checks a resource's namespace attribute: relative to the
+// provider's, so no slash at either end, and no empty, "." or ".." segment.
+// Leaving it out, not "", is the provider's own namespace.
+func RelativeNamespace() validator.String {
+	return rule{
+		summary:     "Invalid namespace",
+		description: `a namespace relative to the provider's, such as "dev", with no slash at either end`,
+		check:       relativeNamespaceProblem,
+	}
+}
+
+// relativeNamespaceProblem is wardenclient's checkRelativeNamespace, which
+// Data.Client applies again before every request.
+func relativeNamespaceProblem(v string) string {
+	if v == "" {
+		return "leave namespace out for the provider's own namespace"
+	}
+	if strings.HasPrefix(v, "/") || strings.HasSuffix(v, "/") {
+		return "it starts or ends with a slash; a namespace here is relative to the provider's, such as \"dev\""
+	}
+	for _, seg := range strings.Split(v, "/") {
+		switch seg {
+		case "":
+			return "it has an empty segment"
+		case ".", "..":
+			return `"." and ".." are not namespaces`
+		}
+	}
+	return ""
+}
+
+// UTCTime checks a time: RFC 3339, in UTC. Warden stores times in UTC, so a
+// time with another offset would read back as another string.
+func UTCTime() validator.String {
+	return rule{
+		summary:     "Invalid time",
+		description: "an RFC 3339 time in UTC, such as 2026-12-31T23:00:00Z",
+		check: func(v string) string {
+			t, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				return "a time is written in RFC 3339, in UTC, such as 2026-12-31T23:00:00Z"
+			}
+			if !strings.HasSuffix(v, "Z") {
+				return fmt.Sprintf("Warden stores times in UTC; write %q", t.UTC().Format(time.RFC3339Nano))
+			}
+			return ""
+		},
+	}
+}
+
+// NoSurroundingSpace checks a list element Warden trims: with spaces around
+// it, what Warden stores would differ from the configuration.
+func NoSurroundingSpace() validator.String {
+	return rule{
+		summary:     "Invalid value",
+		description: "a value with no space at either end",
+		check: func(v string) string {
+			if trimmed := strings.TrimSpace(v); trimmed != v {
+				return fmt.Sprintf("Warden trims the spaces around it and would store %q; write that", trimmed)
+			}
+			return ""
+		},
+	}
+}

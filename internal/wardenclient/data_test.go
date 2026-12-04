@@ -151,6 +151,9 @@ func TestData_ServerAtLeast(t *testing.T) {
 			if got := d.ServerAtLeast(tt.minimum); got != tt.want {
 				t.Errorf("ServerAtLeast(%q) = %v, want %v", tt.minimum, got, tt.want)
 			}
+			if got := d.ServerVersion(); got != tt.version {
+				t.Errorf("ServerVersion() = %q, want %q as reported", got, tt.version)
+			}
 		})
 	}
 }

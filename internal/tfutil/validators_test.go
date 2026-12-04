@@ -1,0 +1,123 @@
+package tfutil
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+)
+
+// validate runs v on value and returns the error's detail, "" when none.
+func validate(t *testing.T, v validator.String, value types.String) string {
+	t.Helper()
+	var resp validator.StringResponse
+	v.ValidateString(context.Background(), validator.StringRequest{Path: path.Root("x"), ConfigValue: value}, &resp)
+	if !resp.Diagnostics.HasError() {
+		return ""
+	}
+	return resp.Diagnostics[0].Detail()
+}
+
+func TestValidators(t *testing.T) {
+	tests := []struct {
+		name      string
+		validator validator.String
+		accepted  []string
+		refused   []string
+	}{
+		{"ObjectName", ObjectName(),
+			[]string{"deployer", "a", "_x", "a.b-c_d", "A1", "x_"},
+			[]string{"", "-a", "a-", ".a", "a.", "a b", "a/b", "é"}},
+		{"RoleName", RoleName(),
+			[]string{"deployer", "wardenx", "my-warden-role", "warden"},
+			[]string{"warden-admin", "Warden-X", "WARDEN-", "-a"}},
+		{"PolicyName", PolicyName(),
+			[]string{"read-only", "default", "default-cbp", "a.b_c"},
+			[]string{"Read", "a b", "-a", ""}},
+		{"CustomPolicyName", CustomPolicyName(),
+			[]string{"read-only", "defaults", "my-default"},
+			[]string{"default", "default-cbp", "default-x", "Read"}},
+		{"SkillName", SkillName(),
+			[]string{"runbook", "a-b-1", strings.Repeat("a", 64)},
+			[]string{"a--b", "-a", "a-", "A", "a_b", strings.Repeat("a", 65)}},
+		{"MountPath", MountPath(),
+			[]string{"ci", "databases/pg", "my-tune", "tune", "my/sys", "roles", "x/gateways"},
+			[]string{"/ci", "ci/", "a//b", "sys", "systems", "authors", "audit-x", "x/role/y", "gateway", "-x", "_x", "a/tune"}},
+		{"MountRef", MountRef(),
+			[]string{"auth/ci/", "aws/", "databases/pg/"},
+			[]string{"auth/ci", "/auth/ci/", "auth//ci/", "/"}},
+		{"NamespacePath", NamespacePath(),
+			[]string{"team-a", "team-a/dev", "a.b"},
+			[]string{"", "/a", "a/", "a//b", "a/./b", "..", "role", "a/gateway", "auth", "a/sys"}},
+		{"RelativeNamespace", RelativeNamespace(),
+			[]string{"dev", "team-a/dev", "a/role", "a/sys"},
+			[]string{"", "/dev", "dev/", "a//b", ".", "a/.."}},
+		{"UTCTime", UTCTime(),
+			[]string{"2026-12-31T23:00:00Z", "2026-12-31T23:00:00.5Z"},
+			[]string{"2026-12-31", "2026-12-31T23:00:00+01:00", "tomorrow"}},
+		{"NoSurroundingSpace", NoSurroundingSpace(),
+			[]string{"a b", "x"},
+			[]string{" a", "a ", "a\n"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, v := range tt.accepted {
+				if detail := validate(t, tt.validator, types.StringValue(v)); detail != "" {
+					t.Errorf("%q refused: %s", v, detail)
+				}
+			}
+			for _, v := range tt.refused {
+				if detail := validate(t, tt.validator, types.StringValue(v)); detail == "" {
+					t.Errorf("%q accepted, want it refused", v)
+				}
+			}
+			if detail := validate(t, tt.validator, types.StringNull()); detail != "" {
+				t.Errorf("null refused: %s", detail)
+			}
+			if detail := validate(t, tt.validator, types.StringUnknown()); detail != "" {
+				t.Errorf("unknown refused: %s", detail)
+			}
+		})
+	}
+}
+
+func TestValidatorMessages(t *testing.T) {
+	tests := []struct {
+		validator validator.String
+		value     string
+		want      string
+	}{
+		{PolicyName(), "Read-Only", `"Read-Only" can't be used: Warden stores policy names in lower case; write "read-only".`},
+		{MountPath(), "/ci/", `"/ci/" can't be used: a mount's own path has no slash at either end: write "ci". Warden ` +
+			`adds the trailing slash, and the resource's mount_path has it.`},
+		{MountPath(), "authors", `"authors" can't be used: Warden refuses a mount path starting with "auth".`},
+		{MountRef(), "auth/ci", `"auth/ci" can't be used: Warden names a mount with a trailing slash: write "auth/ci/". ` +
+			`A mount resource's mount_path is always right.`},
+		{RoleName(), "warden-admin", `"warden-admin" can't be used: names starting with "warden-", in any case, are ` +
+			`the built-in roles', which are read-only.`},
+		{CustomPolicyName(), "default-cbp", `"default-cbp" can't be used: "default" and names starting with "default-" ` +
+			`are the built-in policies: manage one with warden_builtin_policy.`},
+		{UTCTime(), "2026-12-31T23:00:00+01:00", `"2026-12-31T23:00:00+01:00" can't be used: Warden stores times in ` +
+			`UTC; write "2026-12-31T22:00:00Z".`},
+		{NoSurroundingSpace(), " a ", `" a " can't be used: Warden trims the spaces around it and would store "a"; write that.`},
+		{RelativeNamespace(), "", `"" can't be used: leave namespace out for the provider's own namespace.`},
+	}
+	for _, tt := range tests {
+		if got := validate(t, tt.validator, types.StringValue(tt.value)); got != tt.want {
+			t.Errorf("%q:\n got %s\nwant %s", tt.value, got, tt.want)
+		}
+	}
+}
+
+func TestNamespaceAttribute(t *testing.T) {
+	a := NamespaceAttribute()
+	if !a.Optional || a.Required || a.Computed {
+		t.Errorf("namespace is not optional only: %+v", a)
+	}
+	if len(a.PlanModifiers) != 1 || len(a.Validators) != 1 {
+		t.Errorf("namespace has %d plan modifiers and %d validators, want 1 and 1", len(a.PlanModifiers), len(a.Validators))
+	}
+}
