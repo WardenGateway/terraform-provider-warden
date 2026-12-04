@@ -98,16 +98,20 @@ func PolicyName() validator.String {
 	return rule{summary: "Invalid policy name", description: policyNameRule, check: policyNameProblem}
 }
 
-// CustomPolicyName checks warden_policy's own name: a policy name, and not
-// one reserved for the built-in policies, "default" and "default-…"
+// CustomPolicyName checks warden_policy's own name: a policy name, not
+// "root", which Warden never writes (core/policy_store.go), and not one
+// reserved for the built-in policies, "default" and "default-…"
 // (core/policy_builtin.go).
 func CustomPolicyName() validator.String {
 	return rule{
 		summary:     "Invalid policy name",
-		description: policyNameRule + `, not "default" nor starting with "default-"`,
+		description: policyNameRule + `, not "root", not "default" nor starting with "default-"`,
 		check: func(v string) string {
 			if why := policyNameProblem(v); why != "" {
 				return why
+			}
+			if v == "root" {
+				return `"root" is Warden's own policy, which can't be written`
 			}
 			if v == "default" || strings.HasPrefix(v, "default-") {
 				return `"default" and names starting with "default-" are the built-in policies: manage one with warden_builtin_policy`
