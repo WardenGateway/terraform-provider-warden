@@ -10,7 +10,7 @@
 //	export WARDEN_ACC_BEARER_SESSION_DIR=$(mktemp -d)
 //	warden login -role=warden-admin
 //	WARDEN_SESSION_DIR=$WARDEN_ACC_BEARER_SESSION_DIR warden login -path=oidc-bearer -role=warden-viewer
-//	TF_ACC=1 go test ./internal/provider/ -v
+//	TF_ACC=1 go test ./internal/provider/ ./internal/acctest/ -v
 package acctest
 
 import (
@@ -136,6 +136,23 @@ func BearerSessionDir(t *testing.T) string {
 // provider's namespace, under its role.
 func Client(t *testing.T) *api.Client {
 	t.Helper()
+	return ClientIn(t, "")
+}
+
+// ClientIn is Client for namespace, relative to the provider's, as a
+// resource's namespace attribute is: "" is the provider's own.
+func ClientIn(t *testing.T, namespace string) *api.Client {
+	t.Helper()
+	c, err := signedIn(t).Client(namespace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// signedIn signs in as the provider would, with the session the tests use.
+func signedIn(t *testing.T) *wardenclient.Data {
+	t.Helper()
 	PreCheckSession(t)
 	signIn := wardenclient.NewSessionSignIn()
 	base, err := wardenclient.New(wardenclient.Settings{UserAgent: "terraform-provider-warden/acctest"}, signIn)
@@ -146,11 +163,7 @@ func Client(t *testing.T) *api.Client {
 	if err != nil {
 		t.Fatalf("signing in: %v", err)
 	}
-	c, err := data.Client("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return c
+	return data
 }
 
 // SessionDir makes a session directory with a made-up session for

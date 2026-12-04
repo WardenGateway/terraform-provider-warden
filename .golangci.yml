@@ -76,6 +76,13 @@ linters:
           deny:
             - pkg: "github.com/WardenGateway/terraform-provider-warden/internal/provider"
               desc: "internal/provider imports internal/diags, not the reverse"
+        wardenapi:
+          files: ["**/internal/wardenapi/**"]
+          deny:
+            - pkg: "github.com/hashicorp/terraform-plugin-framework"
+              desc: "internal/wardenapi stays plain Go, as internal/wardenclient does: return errors, and let internal/diags turn them into diagnostics"
+            - pkg: "github.com/WardenGateway/terraform-provider-warden/internal/provider"
+              desc: "internal/provider imports internal/wardenapi, not the reverse"
         tfutil:
           files: ["**/internal/tfutil/**"]
           deny:
