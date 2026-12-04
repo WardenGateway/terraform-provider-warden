@@ -141,6 +141,30 @@ func PolicyName() validator.String {
 	return rule{summary: "Invalid policy name", description: policyNameRule, check: policyNameProblem}
 }
 
+// GrantedPolicyName checks a policy a role grants: a policy name, not "root",
+// which Warden refuses to grant, and not one reserved for the built-in
+// policies, which every request holds already and Warden drops from a role
+// with a warning (core/role_store.go).
+func GrantedPolicyName() validator.String {
+	return rule{
+		summary:     "Invalid policy name",
+		description: policyNameRule + `, not "root", not "default" nor starting with "default-"`,
+		check: func(v string) string {
+			if why := policyNameProblem(v); why != "" {
+				return why
+			}
+			if v == "root" {
+				return `Warden refuses to grant "root" through a role: it would make a root token`
+			}
+			if v == "default" || strings.HasPrefix(v, "default-") {
+				return `"default" and names starting with "default-" are reserved for the built-in policies, ` +
+					`which every request holds already: Warden would drop it from the role`
+			}
+			return ""
+		},
+	}
+}
+
 // CustomPolicyName checks warden_policy's own name: a policy name, not
 // "root", which Warden never writes (core/policy_store.go), and not one
 // reserved for the built-in policies, "default" and "default-…"
