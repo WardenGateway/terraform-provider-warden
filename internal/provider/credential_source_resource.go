@@ -3,8 +3,6 @@ package provider
 import (
 	"context"
 	"fmt"
-	"maps"
-	"slices"
 
 	"github.com/WardenGateway/terraform-provider-warden/internal/diags"
 	"github.com/WardenGateway/terraform-provider-warden/internal/tfutil"
@@ -222,15 +220,7 @@ func (r *credentialSourceResource) ModifyPlan(ctx context.Context, req resource.
 		})
 		return
 	}
-	var masked []string
-	for _, k := range slices.Sorted(maps.Keys(plan.Config.Elements())) {
-		if info.Masks(k) {
-			masked = append(masked, k)
-		}
-	}
-	if len(masked) > 0 {
-		diags.SecretInConfig(&resp.Diagnostics, o, masked, false)
-	}
+	planSecrets(&resp.Diagnostics, o, plan.Type.ValueString(), info, plan.Config)
 }
 
 func (r *credentialSourceResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -251,10 +241,7 @@ func (r *credentialSourceResource) Create(ctx context.Context, req resource.Crea
 	resp.Diagnostics.Append(d...)
 	wo, d := tfutil.Settings(ctx, config.ConfigWO)
 	resp.Diagnostics.Append(d...)
-	period, err := tfutil.ParseDuration(plan.RotationPeriod.ValueString())
-	if err != nil {
-		resp.Diagnostics.AddAttributeError(path.Root("rotation_period"), "Invalid duration", err.Error())
-	}
+	period := parseDuration(&resp.Diagnostics, "rotation_period", plan.RotationPeriod)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -383,19 +370,15 @@ func (r *credentialSourceResource) Update(ctx context.Context, req resource.Upda
 	resp.Diagnostics.Append(d...)
 	wo, d := tfutil.Settings(ctx, config.ConfigWO)
 	resp.Diagnostics.Append(d...)
+	period := parseDuration(&resp.Diagnostics, "rotation_period", plan.RotationPeriod)
+	was := parseDuration(&resp.Diagnostics, "rotation_period", state.RotationPeriod)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	in := &api.UpdateCredentialSourceInput{Config: credentialUpdate(planned, prior,
-		tfutil.RemovedSettings(plan.Config, prior), wo,
-		configWOSent(config.ConfigWO, config.ConfigWOVersion, state.ConfigWOVersion, false))}
-	period, err := tfutil.ParseDuration(plan.RotationPeriod.ValueString())
-	if err != nil {
-		resp.Diagnostics.AddAttributeError(path.Root("rotation_period"), "Invalid duration", err.Error())
-		return
-	}
-	if was, err := tfutil.ParseDuration(state.RotationPeriod.ValueString()); err != nil || was != period {
-		in.RotationPeriod = &period
+	in := &api.UpdateCredentialSourceInput{
+		Config: credentialUpdate(planned, prior, tfutil.RemovedSettings(plan.Config, prior), wo,
+			configWOSent(config.ConfigWO, config.ConfigWOVersion, state.ConfigWOVersion, false)),
+		RotationPeriod: changedDuration(period, was),
 	}
 
 	c, err := r.data.Client(o.Namespace)

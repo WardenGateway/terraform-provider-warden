@@ -95,3 +95,29 @@ func SecretInConfig(out *diag.Diagnostics, o Object, keys []string, written bool
 		fmt.Sprintf("Warden masks %s in the config of %s %s, so Terraform can't read %s back, and %s. %s",
 			andList(keys), o.Kind, o.Name, it, held, next))
 }
+
+// UndeclaredInConfig reports keys of an object's config that its type,
+// typeName, masks because it doesn't declare them: api_key takes such a key
+// for part of the credential. It may be misspelled, so it doesn't read as a
+// secret only. The plan fails on them: Terraform couldn't read them back.
+func UndeclaredInConfig(out *diag.Diagnostics, o Object, typeName string, keys []string) {
+	summary := fmt.Sprintf("%s is not a key of the %s type", keys[0], typeName)
+	it, its, is := "it", "its value", "is"
+	if len(keys) > 1 {
+		summary = fmt.Sprintf("%s are not keys of the %s type", andList(keys), typeName)
+		it, its, is = "them", "their values", "are"
+	}
+	out.AddAttributeError(path.Root("config"), summary,
+		fmt.Sprintf("The %s type doesn't declare %s, so Warden takes %s for part of the credential of %s %s, and "+
+			"masks %s: Terraform can't read %s back, and the state would hold %s in clear. If %s %s misspelled, "+
+			"correct %s. If %s %s part of the credential, move %s to config_wo, with config_wo_version.",
+			typeName, andList(keys), it, o.Kind, o.Name, it, it, its, sub(it), is, it, sub(it), is, it))
+}
+
+// sub is it or them as the subject of a clause.
+func sub(object string) string {
+	if object == "them" {
+		return "they"
+	}
+	return object
+}
