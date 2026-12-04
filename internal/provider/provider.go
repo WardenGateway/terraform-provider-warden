@@ -143,6 +143,7 @@ func addWarnings(out *diag.Diagnostics, warnings []wardenclient.Warning) {
 func (p *WardenProvider) Resources(_ context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		NewAuthCertResource,
+		NewAuthJWTResource,
 		NewBuiltinPolicyResource,
 		NewNamespaceResource,
 		NewPolicyResource,
