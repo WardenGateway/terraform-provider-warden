@@ -14,12 +14,15 @@
 package acctest
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/WardenGateway/terraform-provider-warden/internal/diags"
 	"github.com/WardenGateway/terraform-provider-warden/internal/provider"
 	"github.com/WardenGateway/terraform-provider-warden/internal/wardenclient"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
@@ -84,6 +87,37 @@ func Example(t *testing.T, path string) string {
 		t.Fatalf("reading the example: %v", err)
 	}
 	return Header + string(b)
+}
+
+// ExampleIn is Example with a provider block for namespace in front, so the
+// example runs in the test's own namespace and stays what the docs show,
+// with no test plumbing in it.
+func ExampleIn(t *testing.T, namespace, path string) string {
+	t.Helper()
+	return providerIn(namespace) + strings.TrimPrefix(Example(t, path), Header)
+}
+
+// ConfigIn is Config with a provider block for namespace in front: a
+// test's own configuration, in the test's namespace.
+func ConfigIn(namespace, hcl string) string {
+	return providerIn(namespace) + hcl
+}
+
+func providerIn(namespace string) string {
+	return Header + fmt.Sprintf("provider \"warden\" {\n  namespace = %q\n}\n\n", namespace)
+}
+
+// Gone is what CheckDestroy returns for a read of what: nil when err is
+// Warden's own 404, an error when the object is still there or the read
+// failed otherwise.
+func Gone(what string, err error) error {
+	if diags.NotFound(err) {
+		return nil
+	}
+	if err == nil {
+		return fmt.Errorf("%s still exists", what)
+	}
+	return fmt.Errorf("reading %s: %w", what, err)
 }
 
 const signInHelp = "the acceptance tests need warden server -dev and a warden login session:\n" +
