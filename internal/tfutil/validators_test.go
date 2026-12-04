@@ -61,6 +61,12 @@ func TestValidators(t *testing.T) {
 		{"NoSurroundingSpace", NoSurroundingSpace(),
 			[]string{"a b", "x"},
 			[]string{" a", "a ", "a\n"}},
+		{"GoDuration", GoDuration(),
+			[]string{"30m", "1h30m", "500ms", "0s"},
+			[]string{"", "7d", "30", "an hour", "-5s"}},
+		{"NotZeroSeconds", NotZeroSeconds(),
+			[]string{"1s", "15m", "7d", "3600", "an hour"}, // the Duration type refuses the last
+			[]string{"0s", "0", "-1h", "1500ms"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -104,6 +110,11 @@ func TestValidatorMessages(t *testing.T) {
 			`UTC; write "2026-12-31T22:00:00Z".`},
 		{NoSurroundingSpace(), " a ", `" a " can't be used: Warden trims the spaces around it and would store "a"; write that.`},
 		{RelativeNamespace(), "", `"" can't be used: leave namespace out for the provider's own namespace.`},
+		{GoDuration(), "7d", `"7d" can't be used: write it as a Go duration, with its unit, such as 30s, 15m or ` +
+			`1h30m: no days, no plain number.`},
+		{NotZeroSeconds(), "0s", `"0s" can't be used: Warden replaces a zero with its default; leave the attribute ` +
+			`out for the default.`},
+		{NotZeroSeconds(), "90.5s", `"90.5s" can't be used: Warden keeps it in whole seconds and would cut the fraction.`},
 	}
 	for _, tt := range tests {
 		if got := validate(t, tt.validator, types.StringValue(tt.value)); got != tt.want {

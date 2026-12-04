@@ -3,12 +3,14 @@ package tfutil
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/go-secure-stdlib/parseutil"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/attr/xattr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
@@ -106,5 +108,56 @@ func (v Duration) ValidateAttribute(_ context.Context, req xattr.ValidateAttribu
 	if _, err := ParseDuration(s); err != nil {
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid duration",
 			fmt.Sprintf("%q is not a duration: write it as Warden reads one, such as 30s, 15m, 1h30m or 7d.", s))
+	}
+}
+
+// DurationRead is a duration as Warden returned it, in its shortest form:
+// "1h0m0s" is "1h", "1h30m0s" is "1h30m". Read keeps the state's spelling
+// when it is the same duration, by semantic equality; the shortest form is
+// what an import gets, and it is how the examples write a duration. A value
+// that doesn't parse is kept as it is.
+func DurationRead(s string) Duration {
+	d, err := ParseDuration(s)
+	if err != nil {
+		return DurationValue(s)
+	}
+	return DurationValue(FormatDuration(d))
+}
+
+// FormatDuration writes d as Go does, without its zero minutes and seconds:
+// 1h, 1h30m, 15m, 90s is 1m30s, and 0 is 0s.
+func FormatDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
+// NotZeroSeconds checks a duration Warden keeps in whole seconds
+// (framework.TypeDurationSecond) and replaces with its default when it is
+// zero: a token_ttl. Zero, a fraction of a second and a negative duration
+// would each be stored as another value, or make no sense.
+func NotZeroSeconds() validator.String {
+	return rule{
+		summary:     "Invalid duration",
+		description: "a duration of at least 1s, in whole seconds",
+		check: func(v string) string {
+			d, err := ParseDuration(v)
+			switch {
+			case err != nil:
+				return "" // the Duration type says why
+			case d == 0:
+				return "Warden replaces a zero with its default; leave the attribute out for the default"
+			case d < 0:
+				return "a duration can't be negative"
+			case d%time.Second != 0:
+				return "Warden keeps it in whole seconds and would cut the fraction"
+			}
+			return ""
+		},
 	}
 }
