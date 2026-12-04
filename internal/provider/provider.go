@@ -141,7 +141,9 @@ func addWarnings(out *diag.Diagnostics, warnings []wardenclient.Warning) {
 }
 
 func (p *WardenProvider) Resources(_ context.Context) []func() resource.Resource {
-	return nil
+	return []func() resource.Resource{
+		NewNamespaceResource,
+	}
 }
 
 func (p *WardenProvider) DataSources(_ context.Context) []func() datasource.DataSource {
