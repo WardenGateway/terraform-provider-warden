@@ -42,6 +42,15 @@ func NotFound(err error) bool {
 	return errors.As(err, &respErr) && respErr.StatusCode == 404 && !respErr.RawError
 }
 
+// Conflict reports Warden's own 409. It doesn't say which refusal: a request
+// inside a namespace being created or deleted, a create that found the object,
+// a change since the plan. The caller reads what tells them apart, never the
+// message.
+func Conflict(err error) bool {
+	var respErr *api.ResponseError
+	return errors.As(err, &respErr) && respErr.StatusCode == 409 && !respErr.RawError
+}
+
 // The warnings that mean what was sent is not what was stored
 // (framework/backend.go). Left alone, each is a diff that never goes away.
 const (

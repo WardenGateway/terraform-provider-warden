@@ -190,6 +190,10 @@ func (r *policyResource) Read(ctx context.Context, req resource.ReadRequest, res
 			state.Type = types.StringValue(t)
 			break
 		}
+		if inNamespaceBeingDeleted(ctx, r.data, &resp.Diagnostics, o, err) {
+			resp.State.RemoveResource(ctx)
+			return
+		}
 		if !diags.NotFound(err) {
 			diags.AddError(&resp.Diagnostics, r.data, action, err)
 			return
