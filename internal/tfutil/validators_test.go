@@ -35,6 +35,12 @@ func TestValidators(t *testing.T) {
 		{"RoleName", RoleName(),
 			[]string{"deployer", "wardenx", "my-warden-role", "warden"},
 			[]string{"warden-admin", "Warden-X", "WARDEN-", "-a"}},
+		{"SourceName", SourceName(),
+			[]string{"vault-prod", "locals", "my-local", "Local", "LOCAL"},
+			[]string{"local", "", "-a", "a b"}},
+		{"NotEmptySetting", NotEmptySetting(),
+			[]string{"x", " ", "0"},
+			[]string{""}},
 		{"PolicyName", PolicyName(),
 			[]string{"read-only", "default", "default-cbp", "a.b_c"},
 			[]string{"Read", "a b", "-a", ""}},
@@ -133,6 +139,9 @@ func TestValidatorMessages(t *testing.T) {
 			`are the built-in policies: manage one with warden_builtin_policy.`},
 		{UTCTime(), "2026-12-31T23:00:00+01:00", `"2026-12-31T23:00:00+01:00" can't be used: Warden stores times in ` +
 			`UTC; write "2026-12-31T22:00:00Z".`},
+		{SourceName(), "local", `"local" can't be used: every namespace has a built-in source named "local", ` +
+			`which a spec names as it is: choose another name.`},
+		{NotEmptySetting(), "", `"" can't be used: an empty value reads back as no value; remove the key to clear it.`},
 		{NoSurroundingSpace(), " a ", `" a " can't be used: Warden trims the spaces around it and would store "a"; write that.`},
 		{RelativeNamespace(), "", `"" can't be used: leave namespace out for the provider's own namespace.`},
 		{GoDuration(), "7d", `"7d" can't be used: write it as a Go duration, with its unit, such as 30s, 15m or ` +
