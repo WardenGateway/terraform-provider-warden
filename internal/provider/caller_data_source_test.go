@@ -18,7 +18,8 @@ func expect(attr string, v knownvalue.Check) statecheck.StateCheck {
 	return statecheck.ExpectKnownValue(caller, tfjsonpath.New(attr), v)
 }
 
-// The example the docs show, signed in with the session of warden login.
+// The example the docs show, signed in at the root with the session of
+// warden login.
 func TestAccCaller(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheckSession(t) },
@@ -27,6 +28,7 @@ func TestAccCaller(t *testing.T) {
 			Config: acctest.Example(t, "data-sources/warden_caller/data-source.tf"),
 			ConfigStateChecks: []statecheck.StateCheck{
 				expect("credential", knownvalue.StringExact("ticket")),
+				expect("namespace", knownvalue.StringExact("/")),
 				expect("role", knownvalue.StringExact("warden-admin")),
 				expect("principal", knownvalue.NotNull()),
 				expect("kind", knownvalue.StringExact("human")),

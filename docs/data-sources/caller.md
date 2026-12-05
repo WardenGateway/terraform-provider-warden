@@ -33,7 +33,7 @@ output "who" {
 - `expires_at` (String) When the credential expires, in RFC 3339 and UTC: `2026-12-03T18:00:00Z`. Null for a credential with no expiry.
 - `key_bound` (Boolean) Whether each request must prove the credential's key.
 - `kind` (String) `human` or `agent`. Null when Warden did not say.
-- `namespace` (String) The credential's namespace, where its roles are granted: `team-a`, and `""` for the root. It may be a parent of the provider's namespace. It is absolute, unlike a resource's `namespace`, which is relative to the provider's: passing it to a resource would nest it.
+- `namespace` (String) The credential's namespace, where its roles are granted, named from the root: `team-a`, or `/` for the root, as `warden_entity`'s `sponsor.namespace` takes it. It may be a parent of the provider's namespace. It is absolute, unlike a resource's `namespace`, which is relative to the provider's: passing it to a resource would nest it.
 - `native_identity` (String) The native identity an entity claims. Null when the auth mount names no alias source, or when Warden did not say.
 - `principal` (String) The principal the credential was issued for. Null when Warden did not say.
 - `role` (String) The role every request is sent under. Always set: the provider stops when it is not granted.
