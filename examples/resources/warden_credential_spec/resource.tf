@@ -5,13 +5,6 @@ variable "partner_api_key" {
   ephemeral   = true
 }
 
-variable "crossapp_private_key" {
-  description = "The PEM private key Warden signs its client assertions with at the identity provider"
-  type        = string
-  sensitive   = true
-  ephemeral   = true
-}
-
 # AWS, keyless: the source signs in to AWS with Warden's own identity.
 resource "warden_credential_source" "aws" {
   name = "aws-data"
@@ -24,8 +17,10 @@ resource "warden_credential_source" "aws" {
 }
 
 # Short-lived AWS keys for an IAM role: Warden assumes the role for the
-# agents, and serves the keys for an hour at most. The type, aws_access_keys,
-# is inferred from the source and mint_method.
+# agents, and serves the keys for an hour at most. A keyless spec names whose
+# identity it federates: here the entity of the agent that asks, which the
+# role's trust policy matches by its subject. The type, aws_access_keys, is
+# inferred from the source and mint_method.
 resource "warden_credential_spec" "data_reader" {
   name    = "data-reader"
   source  = warden_credential_source.aws.name
@@ -33,13 +28,16 @@ resource "warden_credential_spec" "data_reader" {
   max_ttl = "1h"
 
   config = {
-    mint_method = "sts_assume_role"
-    role_arn    = "arn:aws:iam::123456789012:role/warehouse-read"
+    mint_method          = "sts_assume_role"
+    role_arn             = "arn:aws:iam::123456789012:role/warehouse-read"
+    subject_token_source = "warden_entity"
   }
 }
 
-# A partner's API key, which Warden holds itself on the built-in local
-# source and adds to the agents' requests, so no agent holds it.
+# The quick start: a partner's API key, which Warden holds itself on the
+# built-in local source and adds to the agents' requests, so no agent holds
+# it. Warden's documentation calls a stored secret the quick start, not the
+# model: the billing key below stays in Vault instead.
 resource "warden_credential_spec" "partner_api" {
   name              = "partner-api"
   source            = "local" # every namespace's built-in source
@@ -150,11 +148,26 @@ resource "warden_credential_spec" "gitlab_ro" {
   }
 }
 
+# Warden's client at the company's identity provider: its client ID and
+# private key, in one secret in Vault.
+resource "warden_credential_spec" "crossapp_client" {
+  name   = "crossapp-client-in-vault"
+  source = warden_credential_source.vault.name
+
+  config = {
+    mint_method          = "kv2_read"
+    kv2_mount            = "secret"
+    secret_path          = "warden/idp-client"
+    subject_token_source = "warden_entity"
+  }
+}
+
 # ID-JAG (cross-app access): two legs in one mint. Warden exchanges the
 # agent's own identity token at the company's identity provider for an
 # ID-JAG, then redeems it at the file service's authorization server for an
-# access token. It signs in to both with a client assertion, signed with a
-# key it holds in config_wo.
+# access token. It signs in to both with a client assertion, signed with the
+# key secret_spec reads from Vault, as Warden recommends: the source holds
+# neither the key nor the client ID.
 resource "warden_credential_source" "crossapp" {
   name = "files-crossapp"
   type = "token_exchange"
@@ -164,10 +177,8 @@ resource "warden_credential_source" "crossapp" {
     token_url          = "https://idp.example.com/oauth2/v1/token"
     resource_token_url = "https://auth.files.example.com/oauth2/token"
     client_auth        = "private_key_jwt"
-    client_id          = "warden-gateway"
+    secret_spec        = warden_credential_spec.crossapp_client.name
   }
-  config_wo         = { private_key = var.crossapp_private_key }
-  config_wo_version = 1
 }
 
 # Access tokens for the file service, issued for the agent that asks:

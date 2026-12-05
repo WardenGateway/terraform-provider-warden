@@ -64,9 +64,9 @@ resource "warden_provider_mount" "github_mcp" {
   }
 }
 
-# Anthropic's API: agents call Claude through Warden, which adds the API key,
-# so no agent holds it. openai, mistral and cohere are configured the same
-# way, each with its own keys.
+# Anthropic's API: agents call Claude through Warden, which adds the
+# credential of the agent's role, so no agent holds one. openai, mistral and
+# cohere are configured the same way, each with its own keys.
 resource "warden_provider_mount" "anthropic" {
   path        = "anthropic"
   type        = "anthropic"

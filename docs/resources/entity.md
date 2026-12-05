@@ -35,13 +35,14 @@ resource "warden_auth_oidc" "sso" {
 }
 
 # The platform team answers for the agent: a sponsor is a virtual group of
-# humans.
+# humans, so its rule matches people only.
 resource "warden_group" "platform_team" {
   name = "platform-team"
   type = "virtual"
   rules = [
     {
       mount = [warden_auth_oidc.sso.mount_path]
+      kind  = ["human"]
       teams = ["platform"]
     },
   ]

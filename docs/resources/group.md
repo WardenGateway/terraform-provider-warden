@@ -35,20 +35,42 @@ resource "warden_provider_mount" "anthropic" {
   config = { auto_auth_path = warden_auth_spiffe.mesh.mount_path }
 }
 
-# The role the groups grant: warden_role shows what else a role holds.
+# The role the agents of record hold: warden_role shows what else a role
+# holds.
 resource "warden_role" "support" {
   name          = "support-agent"
   description   = "Answers customers' questions with Claude."
   provider_path = warden_provider_mount.anthropic.mount_path
 }
 
-# Every workload under /support/ is a support agent. A virtual group lists
-# no members: a caller is one when the facts of its sign-in match a rule.
+# The floor a workload of the mesh holds before it is registered: it may
+# list Claude's models, and call nothing that costs.
+resource "warden_policy" "list_models" {
+  name   = "list-models"
+  policy = <<-EOT
+    path "anthropic/role/+/gateway/v1/models" {
+      capabilities = ["read"]
+    }
+  EOT
+}
+
+resource "warden_role" "catalog" {
+  name          = "model-catalog"
+  description   = "Lists Claude's models."
+  policies      = [warden_policy.list_models.name]
+  provider_path = warden_provider_mount.anthropic.mount_path
+}
+
+# Every workload under /support/ holds the floor. A virtual group lists no
+# members: a caller is one when the facts of its sign-in match a rule. For
+# agents, Warden advises keeping it small, since nobody reviews the agents a
+# rule matches one by one: the support role goes to the agents of record,
+# below.
 resource "warden_group" "support_agents" {
   name        = "support-agents"
   type        = "virtual"
   description = "The mesh's support workloads."
-  roles       = [warden_role.support.name]
+  roles       = [warden_role.catalog.name]
   rules = [
     {
       mount    = [warden_auth_spiffe.mesh.mount_path] # every rule names the mounts it trusts
@@ -57,13 +79,13 @@ resource "warden_group" "support_agents" {
   ]
 }
 
-# The sales assistants try the role until the pilot ends: the one in prod,
-# and any in staging. A caller that matches either rule is a member; a rule
-# matches when every fact it selects has one of the values listed.
+# The sales assistants hold the floor too, until the pilot ends: the one in
+# prod, and any in staging. A caller that matches either rule is a member; a
+# rule matches when every fact it selects has one of the values listed.
 resource "warden_group" "sales_pilot" {
   name        = "sales-pilot"
   type        = "virtual"
-  roles       = [warden_role.support.name]
+  roles       = [warden_role.catalog.name]
   valid_until = "2027-06-30T23:59:59Z"
   metadata    = { ticket = "OPS-1234" }
   rules = [

@@ -28,9 +28,9 @@ const (
 	partnerCanary = "partner-client-secret-4c1e"
 )
 
-// partnerSource is the example's oauth2 source, named name, with config's
-// lines and lines added. Warden doesn't reach its token endpoint when it is
-// written. Its client secret is an ephemeral variable.
+// partnerSource is an oauth2 source that holds its client secret, named
+// name, with config's lines and lines added. Warden doesn't reach its token
+// endpoint when it is written. Its client secret is an ephemeral variable.
 func partnerSource(name, config, lines string) string {
 	return fmt.Sprintf(`
 variable "client_secret" {
@@ -119,19 +119,7 @@ func TestAccCredentialSource(t *testing.T) {
 			return nil
 		},
 		Steps: []resource.TestStep{
-			// 0. The example plans: its Vault is made up, and Warden would
-			// reach it when the source is written. The plan asks each type
-			// which keys it masks: none of the example's config.
-			{
-				Config: acctest.ExampleIn(t, ns, "resources/warden_credential_source/resource.tf"),
-				ConfigVariables: config.Variables{
-					"vault_secret_id":       config.StringVariable("example-secret-id"),
-					"partner_client_secret": config.StringVariable(partnerCanary),
-				},
-				PlanOnly:           true,
-				ExpectNonEmptyPlan: true,
-			},
-			// 1. The example's oauth2 source, its client secret write-only.
+			// 1. An oauth2 source that holds its client secret, write-only.
 			{
 				Config:            acctest.ConfigIn(ns, partnerSource("partner-oauth", partnerConfig, "")),
 				ConfigVariables:   vars,
@@ -319,6 +307,53 @@ func TestAccCredentialSource_ConfigWO(t *testing.T) {
 				Config:           acctest.ConfigIn(ns, keysSource("Authorization", "")),
 				ConfigPlanChecks: update,
 				Check:            keys(map[string]string{"header": "Authorization", "other": "o1"}),
+			},
+		},
+	})
+}
+
+// The example. Its Vault is made up, and Warden signs in to Vault when an
+// AppRole source is written, so the whole example plans and all of it but
+// the AppRole source applies. The plan asks each type which keys it masks:
+// none of the example's config. No source holds a secret: Vault and AWS
+// trust Warden's identity, and the partner's source reads its client from
+// Vault, as the agent that asks.
+func TestAccCredentialSource_Example(t *testing.T) {
+	ns := acctest.Namespace(t)
+	ctx := context.Background()
+	sys := func() *api.Sys { return acctest.ClientIn(t, ns).Sys() }
+	example := acctest.ExampleIn(t, ns, "resources/warden_credential_source/resource.tf")
+	vars := config.Variables{"vault_secret_id": config.StringVariable("example-secret-id")}
+	none := func(name string) statecheck.StateCheck {
+		return statecheck.ExpectKnownValue("warden_credential_source."+name, tfjsonpath.New("stored_secrets"), knownvalue.SetSizeExact(0))
+	}
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheckSession(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		CheckDestroy: func(*terraform.State) error {
+			for _, name := range []string{"vault-prod", "aws-data", "partner-oauth", "vault-approle"} {
+				_, err := sys().GetCredentialSourceWithContext(ctx, name)
+				if err := acctest.Gone("credential source "+name, err); err != nil {
+					return err
+				}
+			}
+			_, err := sys().GetCredentialSpecWithContext(ctx, "partner-client-in-vault")
+			return acctest.Gone("credential spec partner-client-in-vault", err)
+		},
+		Steps: []resource.TestStep{
+			{Config: example, ConfigVariables: vars, PlanOnly: true, ExpectNonEmptyPlan: true},
+			{
+				Config:            replaceBlock(t, example, "warden_credential_source", "vault_approle", ""),
+				ConfigVariables:   vars,
+				ConfigStateChecks: []statecheck.StateCheck{none("vault"), none("aws"), none("partner")},
+				Check: resource.ComposeTestCheckFunc(
+					expectSource(t, ns, "vault-prod", map[string]string{"auth_method": "oidc_federation", "jwt_role": "warden"}),
+					expectSource(t, ns, "partner-oauth", map[string]string{
+						"secret_spec":   "partner-client-in-vault",
+						"client_id":     "",
+						"client_secret": "",
+					}),
+					expectSpec(t, ns, "partner-client-in-vault", map[string]string{"subject_token_source": "warden_entity"})),
 			},
 		},
 	})
