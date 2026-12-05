@@ -525,6 +525,40 @@ func TestAddWarnings(t *testing.T) {
 	}
 }
 
+// A key the server ignored in settings the configuration passes through is
+// the configuration's: named, with no word of a provider bug. The other
+// warnings are AddWarnings'.
+func TestAddSettingsWarnings(t *testing.T) {
+	var out diag.Diagnostics
+	AddSettingsWarnings(&out, "Configuring provider mount billing/", "a rest mount's config", []string{
+		"Endpoint ignored these unrecognized parameters: [tiemout]",
+		"Endpoint ignored these unrecognized parameters: [base_ulr tiemout]",
+		"The mount's skill was not seeded",
+	})
+	want := []struct {
+		severity diag.Severity
+		summary  string
+		detail   string
+	}{
+		{diag.SeverityError, "Unknown key in config",
+			"Configuring provider mount billing/: Warden ignored tiemout: a rest mount's config has no such key. " +
+				"The other keys were written. Correct it, or remove it."},
+		{diag.SeverityError, "Unknown key in config",
+			"Configuring provider mount billing/: Warden ignored base_ulr and tiemout: a rest mount's config has no " +
+				"such keys. The other keys were written. Correct them, or remove them."},
+		{diag.SeverityWarning, "Warning from Warden", "Configuring provider mount billing/: The mount's skill was not seeded"},
+	}
+	if len(out) != len(want) {
+		t.Fatalf("diagnostics = %d, want %d: %v", len(out), len(want), out)
+	}
+	for i, w := range want {
+		d := out[i]
+		if d.Severity() != w.severity || d.Summary() != w.summary || d.Detail() != w.detail {
+			t.Errorf("diagnostic %d = %v %q %q, want %v %q %q", i, d.Severity(), d.Summary(), d.Detail(), w.severity, w.summary, w.detail)
+		}
+	}
+}
+
 func TestNotFound(t *testing.T) {
 	tests := []struct {
 		name string
