@@ -120,6 +120,12 @@ func TestValidators(t *testing.T) {
 		{"FileMode", FileMode(),
 			[]string{"0600", "600", "0640", "777", "0007"},
 			[]string{"", "60", "1600", "00600", "0800", "rw-", "0000", "000", "0x1f"}},
+		{"IssuerURL", IssuerURL(),
+			[]string{"https://warden.example.com", "https://cdn.example.com/warden", "http://127.0.0.1:18400",
+				"http://localhost:8400", "http://[::1]:8400"},
+			[]string{"", "warden.example.com", "http://warden.example.com", "https://warden.example.com/",
+				"https://", "ftp://warden.example.com", "https://warden.example.com?x=1", "https://w.example.com#f",
+				"https://user@warden.example.com", "https://warden.example.com?"}},
 		{"DurationBetween", DurationBetween(5*time.Minute, 8*time.Hour),
 			[]string{"5m", "1h", "8h", "300", "not a duration"}, // the Duration type refuses the last
 			[]string{"4m59s", "8h1s", "1d"}},
@@ -209,6 +215,11 @@ func TestValidatorMessages(t *testing.T) {
 		{FileMode(), "1600", `"1600" can't be used: write it in octal, as three digits after an optional 0, such ` +
 			`as "0600".`},
 		{FileMode(), "000", `"000" can't be used: Warden writes a mode of 0 as 0600: write "0600".`},
+		{IssuerURL(), "http://warden.example.com", `"http://warden.example.com" can't be used: Warden takes http:// ` +
+			`on a loopback host only, for a test: AWS, GCP and Azure fetch the discovery document over HTTPS.`},
+		{IssuerURL(), "https://warden.example.com/", `"https://warden.example.com/" can't be used: write it with no ` +
+			`trailing slash, "https://warden.example.com": the tokens' iss keeps it, and the trust settings Warden ` +
+			`describes drop it.`},
 		{ClaimsObject(), `["a"]`, `"[\"a\"]" can't be used: write a JSON object with jsonencode, such as ` +
 			`jsonencode({ repository = "acme/api" }).`},
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net"
 	"net/url"
 	"regexp"
 	"slices"
@@ -685,4 +686,43 @@ func FileMode() validator.String {
 			return ""
 		},
 	}
+}
+
+// IssuerURL checks the URL of Warden's OIDC issuer: https://, or http:// on
+// a loopback host for a test. Warden writes it as the tokens' iss, and the
+// clouds fetch its discovery document over HTTPS. It ends with no slash:
+// Warden drops one from the trust settings it describes, which then name
+// another issuer than the tokens'.
+func IssuerURL() validator.String {
+	return rule{
+		summary:     "Invalid issuer URL",
+		description: "an https:// URL, or http:// on a loopback host, with no query, fragment or trailing slash",
+		check: func(v string) string {
+			u, err := url.Parse(v)
+			switch {
+			case err != nil || u.Host == "" || u.User != nil:
+				return "write an absolute https:// URL, such as https://warden.example.com"
+			case u.Scheme == "http" && !loopback(u.Hostname()):
+				return "Warden takes http:// on a loopback host only, for a test: AWS, GCP and Azure fetch " +
+					"the discovery document over HTTPS"
+			case u.Scheme != "https" && u.Scheme != "http":
+				return "write an absolute https:// URL, such as https://warden.example.com"
+			case u.RawQuery != "" || u.Fragment != "" || strings.HasSuffix(v, "?") || strings.HasSuffix(v, "#"):
+				return "an issuer URL has no query or fragment"
+			case strings.HasSuffix(v, "/"):
+				return fmt.Sprintf("write it with no trailing slash, %q: the tokens' iss keeps it, and the trust "+
+					"settings Warden describes drop it", strings.TrimRight(v, "/"))
+			}
+			return ""
+		},
+	}
+}
+
+// loopback reports whether host is localhost or a loopback address.
+func loopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
