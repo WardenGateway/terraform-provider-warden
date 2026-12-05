@@ -644,3 +644,45 @@ func WebURL() validator.String {
 		},
 	}
 }
+
+// AuditPath checks an audit device's path, such as "file": no slash at
+// either end, and no empty segment. Warden adds the trailing slash. Unlike
+// a mount's, it has no reserved words: devices have a table of their own.
+func AuditPath() validator.String {
+	return rule{
+		summary:     "Invalid audit device path",
+		description: `an audit device's path, such as "file", with no slash at either end`,
+		check: func(v string) string {
+			if strings.Trim(v, "/") == "" {
+				return "it names no device"
+			}
+			if strings.HasPrefix(v, "/") || strings.HasSuffix(v, "/") {
+				return fmt.Sprintf("a device's path has no slash at either end: write %q. Warden adds the "+
+					"trailing slash", strings.Trim(v, "/"))
+			}
+			if slices.Contains(strings.Split(v, "/"), "") {
+				return "it has an empty segment"
+			}
+			return ""
+		},
+	}
+}
+
+// FileMode checks a file's mode in octal, such as "0600": three digits,
+// after an optional 0. Warden reads more digits too, but they set bits a log
+// file has no use for, and it writes a mode of 0 as 0600.
+func FileMode() validator.String {
+	return rule{
+		summary:     "Invalid file mode",
+		description: `a file mode in octal, such as "0600"`,
+		check: func(v string) string {
+			if strings.Trim(v, "01234567") != "" || len(v) < 3 || len(v) > 4 || len(v) == 4 && v[0] != '0' {
+				return `write it in octal, as three digits after an optional 0, such as "0600"`
+			}
+			if strings.Trim(v, "0") == "" {
+				return `Warden writes a mode of 0 as 0600: write "0600"`
+			}
+			return ""
+		},
+	}
+}

@@ -114,6 +114,12 @@ func TestValidators(t *testing.T) {
 		{"WebURL", WebURL(),
 			[]string{"https://login.example.com", "http://127.0.0.1:8400/dev/idp", "http://localhost/oidc/callback"},
 			[]string{"", "ftp://x", "localhost/cb", "https://", "http://x/cb#frag"}},
+		{"AuditPath", AuditPath(),
+			[]string{"file", "file-2", "team/file", "sys", "auth"},
+			[]string{"", "/", "/file", "file/", "a//b"}},
+		{"FileMode", FileMode(),
+			[]string{"0600", "600", "0640", "777", "0007"},
+			[]string{"", "60", "1600", "00600", "0800", "rw-", "0000", "000", "0x1f"}},
 		{"DurationBetween", DurationBetween(5*time.Minute, 8*time.Hour),
 			[]string{"5m", "1h", "8h", "300", "not a duration"}, // the Duration type refuses the last
 			[]string{"4m59s", "8h1s", "1d"}},
@@ -197,6 +203,12 @@ func TestValidatorMessages(t *testing.T) {
 		{DurationBetween(5*time.Minute, 8*time.Hour), "1m", `"1m" can't be used: Warden takes a duration from 5m ` +
 			`to 8h.`},
 		{DurationBetween(0, 8*time.Hour), "9h", `"9h" can't be used: Warden takes a duration of at most 8h.`},
+		{AuditPath(), "file/", `"file/" can't be used: a device's path has no slash at either end: write "file". ` +
+			`Warden adds the trailing slash.`},
+		{AuditPath(), "/", `"/" can't be used: it names no device.`},
+		{FileMode(), "1600", `"1600" can't be used: write it in octal, as three digits after an optional 0, such ` +
+			`as "0600".`},
+		{FileMode(), "000", `"000" can't be used: Warden writes a mode of 0 as 0600: write "0600".`},
 		{ClaimsObject(), `["a"]`, `"[\"a\"]" can't be used: write a JSON object with jsonencode, such as ` +
 			`jsonencode({ repository = "acme/api" }).`},
 	}
