@@ -22,6 +22,9 @@ type Object struct {
 	Namespace string
 	// ImportID is the ID that imports it: team-a//deployer.
 	ImportID string
+	// Global is set for an object of Warden's one global set, written from
+	// the root namespace, such as a skill: it is in no namespace.
+	Global bool
 }
 
 // subject is the object as a sentence starts with it: "Role deployer", or
@@ -34,6 +37,9 @@ func (o Object) subject() string {
 }
 
 func (o Object) where() string {
+	if o.Global {
+		return "in Warden"
+	}
 	if o.Namespace == "" {
 		return "in the provider's namespace"
 	}

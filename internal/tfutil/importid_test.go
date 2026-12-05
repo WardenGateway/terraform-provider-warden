@@ -115,3 +115,25 @@ func TestFormatImportID(t *testing.T) {
 		}
 	}
 }
+
+func TestGlobalImportParse(t *testing.T) {
+	skill := GlobalImport{Object: "name", Example: "deploy-runbook"}
+	for id, want := range map[string]string{"deploy-runbook": "deploy-runbook", "//deploy-runbook": "deploy-runbook"} {
+		got, diags := skill.Parse(id)
+		if diags.HasError() || got != want {
+			t.Errorf("Parse(%q) = %q, %v; want %q", id, got, diags, want)
+		}
+	}
+	tests := []struct{ id, want string }{
+		{"", `The import ID "" can't be used: it is empty. Expected the name alone, for example deploy-runbook.`},
+		{"team-a//deploy-runbook", `The import ID "team-a//deploy-runbook" can't be used: it names namespace ` +
+			`"team-a", and this object is global, in no namespace. Expected the name alone, for example deploy-runbook.`},
+		{"//", `The import ID "//" can't be used: it names no name. Expected the name alone, for example deploy-runbook.`},
+	}
+	for _, tt := range tests {
+		_, diags := skill.Parse(tt.id)
+		if len(diags) != 1 || diags[0].Summary() != "Invalid import ID" || diags[0].Detail() != tt.want {
+			t.Errorf("Parse(%q) = %v, want the error\n%s", tt.id, diags, tt.want)
+		}
+	}
+}

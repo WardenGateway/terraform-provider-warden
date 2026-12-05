@@ -73,3 +73,37 @@ func FormatImportID(namespace, object string) string {
 	}
 	return namespace + importSeparator + object
 }
+
+// GlobalImport is the shape of a global object's import ID: a skill's name
+// or an audit device's path, alone, since the object is in no namespace.
+type GlobalImport struct {
+	// Object names the ID: "name", "path".
+	Object string
+	// Example is an ID of this shape: "deploy-runbook".
+	Example string
+}
+
+// Parse is the object id names. A leading "//", the provider's namespace in
+// every import ID, is accepted; a namespace before it is refused.
+func (f GlobalImport) Parse(id string) (string, diag.Diagnostics) {
+	namespace, object, found := strings.Cut(id, importSeparator)
+	if !found {
+		namespace, object = "", id
+	}
+	var reason string
+	switch {
+	case id == "":
+		reason = "it is empty"
+	case namespace != "":
+		reason = fmt.Sprintf("it names namespace %q, and this object is global, in no namespace", namespace)
+	case object == "":
+		reason = "it names no " + f.Object
+	}
+	if reason == "" {
+		return object, nil
+	}
+	var diags diag.Diagnostics
+	diags.AddError("Invalid import ID", fmt.Sprintf("The import ID %q can't be used: %s. Expected the %s alone, "+
+		"for example %s.", id, reason, f.Object, f.Example))
+	return "", diags
+}

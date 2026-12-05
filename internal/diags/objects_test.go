@@ -39,6 +39,20 @@ func TestAlreadyExistsInTheProvidersNamespace(t *testing.T) {
 	}
 }
 
+// A global object is in no namespace, the provider's included.
+func TestAlreadyExistsGlobal(t *testing.T) {
+	var out diag.Diagnostics
+	AlreadyExists(&out, Object{Type: "warden_skill", Kind: "skill", Name: "troubleshooting", ImportID: "troubleshooting",
+		Global: true})
+	want := "Skill troubleshooting exists in Warden, and Terraform doesn't take over an object it didn't create: " +
+		"destroying this configuration would destroy it. Import it into this resource to manage it:\n\n" +
+		"    terraform import warden_skill.<name> troubleshooting\n\n" +
+		"where warden_skill.<name> is this resource's address, shown above."
+	if got := out[0].Detail(); got != want {
+		t.Errorf("detail =\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestChanged(t *testing.T) {
 	var out diag.Diagnostics
 	Changed(&out, Object{Type: "warden_role", Kind: "role", Name: "deployer", Namespace: "team-a", ImportID: "team-a//deployer"})
