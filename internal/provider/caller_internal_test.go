@@ -52,8 +52,8 @@ func TestCallerFrom(t *testing.T) {
 		if !m.ExpiresAt.IsNull() {
 			t.Errorf("expires_at = %v, want null for a credential with no expiry", m.ExpiresAt)
 		}
-		if m.Namespace.ValueString() != "" || m.Namespace.IsNull() {
-			t.Errorf("namespace = %v, want \"\" for the root", m.Namespace)
+		if m.Namespace.ValueString() != "/" {
+			t.Errorf("namespace = %v, want \"/\" for the root", m.Namespace)
 		}
 	})
 

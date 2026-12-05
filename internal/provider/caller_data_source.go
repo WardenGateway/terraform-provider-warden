@@ -60,10 +60,10 @@ func (d *callerDataSource) Schema(_ context.Context, _ datasource.SchemaRequest,
 				Computed:            true,
 			},
 			"namespace": schema.StringAttribute{
-				MarkdownDescription: "The credential's namespace, where its roles are granted: `team-a`, and `\"\"` " +
-					"for the root. It may be a parent of the provider's namespace. It is absolute, unlike a " +
-					"resource's `namespace`, which is relative to the provider's: passing it to a resource would " +
-					"nest it.",
+				MarkdownDescription: "The credential's namespace, where its roles are granted, named from the " +
+					"root: `team-a`, or `/` for the root, as `warden_entity`'s `sponsor.namespace` takes it. It may " +
+					"be a parent of the provider's namespace. It is absolute, unlike a resource's `namespace`, which " +
+					"is relative to the provider's: passing it to a resource would nest it.",
 				Computed: true,
 			},
 			"principal": schema.StringAttribute{
@@ -133,7 +133,7 @@ func (d *callerDataSource) Read(ctx context.Context, _ datasource.ReadRequest, r
 func callerFrom(caller wardenclient.Caller, role string) callerModel {
 	m := callerModel{
 		Credential: types.StringValue(caller.Credential),
-		Namespace:  types.StringValue(caller.Namespace),
+		Namespace:  types.StringValue(fromRoot(caller.Namespace)),
 		Role:       types.StringValue(role),
 		KeyBound:   types.BoolValue(caller.KeyBound),
 		// What the server says only: null in the fallback.
@@ -161,6 +161,15 @@ func callerFrom(caller wardenclient.Caller, role string) callerModel {
 		m.ExpiresAt = types.StringValue(caller.ExpiresAt.UTC().Format(time.RFC3339))
 	}
 	return m
+}
+
+// fromRoot is a namespace named from the root, ns, in the form the
+// provider's attributes give it: ns itself, or "/" for the root.
+func fromRoot(ns string) string {
+	if ns == "" {
+		return "/"
+	}
+	return ns
 }
 
 // rootName names a namespace in a message: "root" for "".
