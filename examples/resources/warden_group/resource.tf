@@ -58,3 +58,28 @@ resource "warden_group" "sales_pilot" {
     },
   ]
 }
+
+# Two agents of record: warden_entity shows the sponsor that governs an
+# entity, and the native identities it claims.
+resource "warden_entity" "triage" {
+  name        = "triage-agent"
+  description = "Sorts incoming tickets."
+}
+
+resource "warden_entity" "translator" {
+  name        = "translator-agent"
+  description = "Translates customers' messages."
+}
+
+# A static group lists entities of its namespace: the translator until its
+# trial ends. An agent whose native identity an entity claims holds only the
+# roles of the static groups that list the entity, once it is governed.
+resource "warden_group" "support_of_record" {
+  name  = "support-agents-of-record"
+  type  = "static"
+  roles = [warden_role.support.name]
+  members = [
+    { entity = warden_entity.triage.name },
+    { entity = warden_entity.translator.name, until = "2028-12-31T23:59:59Z" },
+  ]
+}

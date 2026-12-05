@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 )
@@ -55,6 +56,51 @@ func objectNameProblem(v string) string {
 // a credential spec.
 func ObjectName() validator.String {
 	return rule{summary: "Invalid name", description: objectNameRule, check: objectNameProblem}
+}
+
+// entityIDSegment is the name no entity may take: Warden reads an entity by
+// ID at sys/identity/entity/id/<id> (core/identity_entities.go).
+const entityIDSegment = "id"
+
+// EntityName checks an entity's own name: a name, and not "id".
+func EntityName() validator.String {
+	return rule{
+		summary:     "Invalid entity name",
+		description: objectNameRule + `, not "id"`,
+		check: func(v string) string {
+			if why := objectNameProblem(v); why != "" {
+				return why
+			}
+			if v == entityIDSegment {
+				return `"id" is reserved: Warden reads an entity by its ID at sys/identity/entity/id/<id>`
+			}
+			return ""
+		},
+	}
+}
+
+// maxNativeIdentityBytes is the longest native identity Warden accepts
+// (logical/admission.go).
+const maxNativeIdentityBytes = 512
+
+// NativeIdentity checks a native identity's name, as an auth mount derives it
+// from a credential: 1 to 512 bytes of text with no control character.
+func NativeIdentity() validator.String {
+	return rule{
+		summary:     "Invalid native identity",
+		description: "1 to 512 bytes of text, with no control character",
+		check: func(v string) string {
+			switch {
+			case v == "":
+				return "a native identity is not empty"
+			case len(v) > maxNativeIdentityBytes:
+				return fmt.Sprintf("a native identity is at most %d bytes", maxNativeIdentityBytes)
+			case strings.ContainsFunc(v, unicode.IsControl):
+				return "a native identity has no control character"
+			}
+			return ""
+		},
+	}
 }
 
 // builtinSourceName is the credential source every namespace has: no source
@@ -395,6 +441,32 @@ func relativeNamespaceProblem(v string) string {
 		}
 	}
 	return ""
+}
+
+// AbsoluteNamespace checks a namespace named from the root, not from the
+// provider's: "/" for the root, or a path such as "team-a" with no slash at
+// either end.
+func AbsoluteNamespace() validator.String {
+	return rule{
+		summary:     "Invalid namespace",
+		description: `"/" for the root, or a namespace path from the root, such as "team-a"`,
+		check: func(v string) string {
+			switch v {
+			case "/":
+				return ""
+			case "":
+				return `leave it out for the object's own namespace; "/" is the root`
+			}
+			if strings.HasPrefix(v, "/") || strings.HasSuffix(v, "/") {
+				return fmt.Sprintf(`a namespace here is named from the root, with no slash at either end: write %q, `+
+					`or "/" for the root`, strings.Trim(v, "/"))
+			}
+			if why := relativeNamespaceProblem(v); why != "" {
+				return why
+			}
+			return ""
+		},
+	}
 }
 
 // UTCTime checks a time: RFC 3339, in UTC, written as Warden writes it, with

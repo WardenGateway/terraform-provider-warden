@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	groupSupport = "warden_group.support_agents"
-	groupPilot   = "warden_group.sales_pilot"
+	groupSupport  = "warden_group.support_agents"
+	groupPilot    = "warden_group.sales_pilot"
+	groupOfRecord = "warden_group.support_of_record"
 )
 
 // pilotBlock is the example's sales pilot.
@@ -103,6 +104,17 @@ func TestAccGroup(t *testing.T) {
 			rule(map[string]string{"mount": "auth/spiffe/", "trust_domain": "prod.acme.com", "workload": "/sales/assistant"}),
 			rule(map[string]string{"mount": "auth/spiffe/", "trust_domain": "staging.acme.com", "workload": "/sales/*"}),
 		})),
+		statecheck.ExpectKnownValue(groupOfRecord, tfjsonpath.New("rules"), knownvalue.Null()),
+		statecheck.ExpectKnownValue(groupOfRecord, tfjsonpath.New("members"), knownvalue.SetExact([]knownvalue.Check{
+			knownvalue.ObjectExact(map[string]knownvalue.Check{
+				"entity": knownvalue.StringExact("triage-agent"),
+				"until":  knownvalue.Null(),
+			}),
+			knownvalue.ObjectExact(map[string]knownvalue.Check{
+				"entity": knownvalue.StringExact("translator-agent"),
+				"until":  knownvalue.StringExact("2028-12-31T23:59:59Z"),
+			}),
+		})),
 	}
 	if acctest.CLISupportsIdentity(t) {
 		created = append(created, statecheck.ExpectIdentity(groupPilot, map[string]knownvalue.Check{
@@ -115,7 +127,7 @@ func TestAccGroup(t *testing.T) {
 		PreCheck:                 func() { acctest.PreCheckSession(t) },
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
 		CheckDestroy: func(*terraform.State) error {
-			for _, name := range []string{"support-agents", "sales-pilot"} {
+			for _, name := range []string{"support-agents", "sales-pilot", "support-agents-of-record"} {
 				if _, err := read(name); acctest.Gone("group "+name, err) != nil {
 					return acctest.Gone("group "+name, err)
 				}
@@ -123,8 +135,8 @@ func TestAccGroup(t *testing.T) {
 			return nil
 		},
 		Steps: []resource.TestStep{
-			// 1. The example: two virtual groups, with the mount and the role
-			// they name.
+			// 1. The example: two virtual groups and a static one, with the
+			// mount, the role and the entities they name.
 			{
 				Config:            example,
 				ConfigStateChecks: created,
@@ -134,6 +146,17 @@ func TestAccGroup(t *testing.T) {
 						got.Metadata["ticket"] != "OPS-1234" || !slices.Equal(got.Roles, []string{"support-agent"}) ||
 						len(got.Rules) != 2 || !slices.Equal(got.Rules[1]["workload"], []string{"/sales/*"}) {
 						return fmt.Errorf("Warden has %+v, %v", got, err)
+					}
+					got, err = read("support-agents-of-record")
+					if err != nil || got.Type != "static" || len(got.Rules) != 0 || len(got.Members) != 2 {
+						return fmt.Errorf("Warden has %+v, %v", got, err)
+					}
+					until := map[string]string{}
+					for _, m := range got.Members {
+						until[m.Name] = m.Until
+					}
+					if want := map[string]string{"triage-agent": "", "translator-agent": "2028-12-31T23:59:59Z"}; !maps.Equal(until, want) {
+						return fmt.Errorf("Warden has members %v, want %v", until, want)
 					}
 					return nil
 				},
@@ -330,6 +353,8 @@ func TestAccGroup_Validation(t *testing.T) {
 			`Entity billing-agent is listed twice`},
 		{static + `members = [{ entity = "billing-agent", until = "2027-01-31" }]`,
 			`a time is written in RFC 3339`},
+		{static + `members = [{ entity = "billing-agent", until = "2020-01-31T00:00:00Z" }]`,
+			`ended on 2020-01-31T00:00:00Z, and Warden drops it at the group's next write, which this plan makes`},
 		{static + `description = "` + strings.Repeat("x", 1025) + `"`, `at most 1024`},
 	}
 	steps := make([]resource.TestStep, 0, len(tests))

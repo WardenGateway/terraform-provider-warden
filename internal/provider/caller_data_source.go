@@ -26,18 +26,18 @@ type callerDataSource struct {
 }
 
 type callerModel struct {
-	Credential     types.String `tfsdk:"credential"`
-	Namespace      types.String `tfsdk:"namespace"`
-	Principal      types.String `tfsdk:"principal"`
-	NativeIdentity types.String `tfsdk:"native_identity"`
-	Kind           types.String `tfsdk:"kind"`
-	Entity         *entityModel `tfsdk:"entity"`
-	Role           types.String `tfsdk:"role"`
-	ExpiresAt      types.String `tfsdk:"expires_at"`
-	KeyBound       types.Bool   `tfsdk:"key_bound"`
+	Credential     types.String       `tfsdk:"credential"`
+	Namespace      types.String       `tfsdk:"namespace"`
+	Principal      types.String       `tfsdk:"principal"`
+	NativeIdentity types.String       `tfsdk:"native_identity"`
+	Kind           types.String       `tfsdk:"kind"`
+	Entity         *callerEntityModel `tfsdk:"entity"`
+	Role           types.String       `tfsdk:"role"`
+	ExpiresAt      types.String       `tfsdk:"expires_at"`
+	KeyBound       types.Bool         `tfsdk:"key_bound"`
 }
 
-type entityModel struct {
+type callerEntityModel struct {
 	Name     types.String `tfsdk:"name"`
 	ID       types.String `tfsdk:"id"`
 	State    types.String `tfsdk:"state"`
@@ -149,7 +149,7 @@ func callerFrom(caller wardenclient.Caller, role string) callerModel {
 			m.NativeIdentity = types.StringValue(caller.NativeIdentity)
 		}
 		if e := caller.Entity; e != nil {
-			m.Entity = &entityModel{
+			m.Entity = &callerEntityModel{
 				Name:     types.StringValue(e.Name),
 				ID:       types.StringValue(e.ID),
 				State:    types.StringValue(e.State),

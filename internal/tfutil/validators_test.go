@@ -41,6 +41,15 @@ func TestValidators(t *testing.T) {
 		{"FactName", FactName(),
 			[]string{"mount", "repo", "k8s.io/namespace", "a:b", "x_y-z", strings.Repeat("a", 64)},
 			[]string{"", "/path", "Repo", "a b", "é", strings.Repeat("a", 65)}},
+		{"EntityName", EntityName(),
+			[]string{"billing-agent", "ids", "my-id", "ID"},
+			[]string{"id", "-a", "a b", ""}},
+		{"NativeIdentity", NativeIdentity(),
+			[]string{"spiffe://prod.acme.com/billing", "system:serviceaccount:billing:agent", "a b", strings.Repeat("é", 256)},
+			[]string{"", "a\nb", "a\tb", strings.Repeat("a", 513)}},
+		{"AbsoluteNamespace", AbsoluteNamespace(),
+			[]string{"/", "team-a", "team-a/dev"},
+			[]string{"", "/team-a", "team-a/", "a//b", "a/../b"}},
 		{"SourceName", SourceName(),
 			[]string{"vault-prod", "locals", "my-local", "Local", "LOCAL"},
 			[]string{"local", "", "-a", "a b"}},
@@ -150,6 +159,10 @@ func TestValidatorMessages(t *testing.T) {
 			`A warden_auth_<method>'s mount_path is always right.`},
 		{AuthMountRef(), "auth/ci", `"auth/ci" can't be used: Warden names a mount with a trailing slash: write ` +
 			`"auth/ci/". A mount resource's mount_path is always right.`},
+		{EntityName(), "id", `"id" can't be used: "id" is reserved: Warden reads an entity by its ID at ` +
+			`sys/identity/entity/id/<id>.`},
+		{AbsoluteNamespace(), "team-a/", `"team-a/" can't be used: a namespace here is named from the root, with no ` +
+			`slash at either end: write "team-a", or "/" for the root.`},
 		{RoleName(), "warden-admin", `"warden-admin" can't be used: names starting with "warden-", in any case, are ` +
 			`the built-in roles', which are read-only.`},
 		{GrantedRoleName(), "warden-root", `"warden-root" can't be used: only a group the server's bootstrap ` +
