@@ -122,10 +122,19 @@ func TestValidators(t *testing.T) {
 			[]string{"", "60", "1600", "00600", "0800", "rw-", "0000", "000", "0x1f"}},
 		{"IssuerURL", IssuerURL(),
 			[]string{"https://warden.example.com", "https://cdn.example.com/warden", "http://127.0.0.1:18400",
-				"http://localhost:8400", "http://[::1]:8400"},
+				"http://localhost:8400", "http://[::1]:8400", " https://warden.example.com "},
 			[]string{"", "warden.example.com", "http://warden.example.com", "https://warden.example.com/",
 				"https://", "ftp://warden.example.com", "https://warden.example.com?x=1", "https://w.example.com#f",
 				"https://user@warden.example.com", "https://warden.example.com?"}},
+		{"ExternalURL, an identifier", ExternalURL("clients reach it", "a resource URL"),
+			[]string{"https://warden.example.com", "https://warden.example.com/", "https://example.com/warden",
+				"http://127.0.0.1:8400", "http://localhost:8400"},
+			[]string{"", "warden.example.com", "http://warden.example.com", "https://", "ftp://warden.example.com",
+				"https://warden.example.com?x=1", "https://warden.example.com#f", "https://warden.example.com?",
+				"https://user@warden.example.com", " https://warden.example.com"}},
+		{"ExternalURL", ExternalURL("clients reach it", ""),
+			[]string{"https://docs.example.com/warden?tab=1#setup", "http://localhost:8400/docs"},
+			[]string{"", "docs.example.com", "http://docs.example.com", "https://docs.example.com/warden "}},
 		{"DurationBetween", DurationBetween(5*time.Minute, 8*time.Hour),
 			[]string{"5m", "1h", "8h", "300", "not a duration"}, // the Duration type refuses the last
 			[]string{"4m59s", "8h1s", "1d"}},
@@ -220,6 +229,13 @@ func TestValidatorMessages(t *testing.T) {
 		{IssuerURL(), "https://warden.example.com/", `"https://warden.example.com/" can't be used: write it with no ` +
 			`trailing slash, "https://warden.example.com": the tokens' iss keeps it, and the trust settings Warden ` +
 			`describes drop it.`},
+		{ExternalURL("clients reach Warden there", "a resource URL"), "http://warden.example.com",
+			`"http://warden.example.com" can't be used: Warden takes http:// on a loopback host only, for a test: ` +
+				`clients reach Warden there.`},
+		{ExternalURL("clients reach Warden there", ""), "https://docs.example.com/warden ",
+			`"https://docs.example.com/warden " can't be used: write it with no space around it.`},
+		{ExternalURL("clients reach Warden there", "a resource URL"), "https://warden.example.com?v=1",
+			`"https://warden.example.com?v=1" can't be used: a resource URL has no query or fragment.`},
 		{ClaimsObject(), `["a"]`, `"[\"a\"]" can't be used: write a JSON object with jsonencode, such as ` +
 			`jsonencode({ repository = "acme/api" }).`},
 	}

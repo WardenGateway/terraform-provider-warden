@@ -688,28 +688,58 @@ func FileMode() validator.String {
 	}
 }
 
-// IssuerURL checks the URL of Warden's OIDC issuer: https://, or http:// on
-// a loopback host for a test. Warden writes it as the tokens' iss, and the
-// clouds fetch its discovery document over HTTPS. It ends with no slash:
-// Warden drops one from the trust settings it describes, which then name
-// another issuer than the tokens'.
+// ExternalURL checks a URL Warden hands to clients, as Warden does
+// (validateExternalHTTPSURL): an absolute https:// URL, or http:// on a
+// loopback host for a test, with no space around it. httpsWhy says why it needs https. An identifier,
+// which Warden builds other URLs on or compares, takes no query or
+// fragment: identifier names it in the refusal, such as "a resource URL";
+// "" lets any through.
+func ExternalURL(httpsWhy, identifier string) validator.String {
+	description := "an https:// URL, or http:// on a loopback host"
+	if identifier != "" {
+		description += ", with no query or fragment"
+	}
+	return rule{
+		summary:     "Invalid URL",
+		description: description,
+		check:       func(v string) string { return externalURLProblem(v, httpsWhy, identifier) },
+	}
+}
+
+func externalURLProblem(v, httpsWhy, identifier string) string {
+	u, err := url.Parse(v)
+	switch {
+	case strings.TrimSpace(v) != v:
+		return "write it with no space around it"
+	case err != nil || u.Host == "" || u.User != nil:
+		return "write an absolute https:// URL, such as https://warden.example.com"
+	case u.Scheme == "http" && !loopback(u.Hostname()):
+		return "Warden takes http:// on a loopback host only, for a test: " + httpsWhy
+	case u.Scheme != "https" && u.Scheme != "http":
+		return "write an absolute https:// URL, such as https://warden.example.com"
+	case identifier != "" &&
+		(u.RawQuery != "" || u.Fragment != "" || strings.HasSuffix(v, "?") || strings.HasSuffix(v, "#")):
+		return identifier + " has no query or fragment"
+	}
+	return ""
+}
+
+// IssuerURL checks the URL of Warden's OIDC issuer, an external URL. Warden
+// writes it as the tokens' iss, and the clouds fetch its discovery document
+// over HTTPS. It ends with no slash: Warden drops one from the trust
+// settings it describes, which then name another issuer than the tokens'.
+// Warden trims the spaces around it: NoSurroundingSpace refuses them.
 func IssuerURL() validator.String {
 	return rule{
 		summary:     "Invalid issuer URL",
 		description: "an https:// URL, or http:// on a loopback host, with no query, fragment or trailing slash",
 		check: func(v string) string {
-			u, err := url.Parse(v)
-			switch {
-			case err != nil || u.Host == "" || u.User != nil:
-				return "write an absolute https:// URL, such as https://warden.example.com"
-			case u.Scheme == "http" && !loopback(u.Hostname()):
-				return "Warden takes http:// on a loopback host only, for a test: AWS, GCP and Azure fetch " +
-					"the discovery document over HTTPS"
-			case u.Scheme != "https" && u.Scheme != "http":
-				return "write an absolute https:// URL, such as https://warden.example.com"
-			case u.RawQuery != "" || u.Fragment != "" || strings.HasSuffix(v, "?") || strings.HasSuffix(v, "#"):
-				return "an issuer URL has no query or fragment"
-			case strings.HasSuffix(v, "/"):
+			v = strings.TrimSpace(v)
+			if why := externalURLProblem(v, "AWS, GCP and Azure fetch the discovery document over HTTPS",
+				"an issuer URL"); why != "" {
+				return why
+			}
+			if strings.HasSuffix(v, "/") {
 				return fmt.Sprintf("write it with no trailing slash, %q: the tokens' iss keeps it, and the trust "+
 					"settings Warden describes drop it", strings.TrimRight(v, "/"))
 			}
