@@ -58,11 +58,11 @@ const partnerSpecConfig = `    key_id          = "key-1"
     organization_id = "org-7"
 `
 
-// expectPartnerSpec checks Warden's values of keys of the config of spec
-// partner-api, in ns: "" checks the key is empty or missing.
-func expectPartnerSpec(t *testing.T, ns string, want map[string]string) resource.TestCheckFunc {
+// expectSpec checks Warden's values of keys of the config of spec name, in
+// ns: "" checks the key is empty or missing.
+func expectSpec(t *testing.T, ns, name string, want map[string]string) resource.TestCheckFunc {
 	return func(*terraform.State) error {
-		got, err := acctest.ClientIn(t, ns).Sys().GetCredentialSpecWithContext(context.Background(), "partner-api")
+		got, err := acctest.ClientIn(t, ns).Sys().GetCredentialSpecWithContext(context.Background(), name)
 		if err != nil {
 			return err
 		}
@@ -121,25 +121,13 @@ func TestAccCredentialSpec(t *testing.T) {
 			return nil
 		},
 		Steps: []resource.TestStep{
-			// 0. The example plans: Warden would reach AWS and Vault when
-			// their specs are written. The plan asks each type which keys it
-			// masks: none of the example's config.
-			{
-				Config: acctest.ExampleIn(t, ns, "resources/warden_credential_spec/resource.tf"),
-				ConfigVariables: config.Variables{
-					"partner_api_key":      config.StringVariable(partnerKey),
-					"crossapp_private_key": config.StringVariable("example-private-key"),
-				},
-				PlanOnly:           true,
-				ExpectNonEmptyPlan: true,
-			},
 			// 1. An api_key spec, its key write-only.
 			{
 				Config:            acctest.ConfigIn(ns, partnerSpec("partner-api", partnerSpecConfig, "")),
 				ConfigVariables:   vars,
 				ConfigStateChecks: created,
 				Check: resource.ComposeTestCheckFunc(notInState(partnerKey),
-					expectPartnerSpec(t, ns, map[string]string{
+					expectSpec(t, ns, "partner-api", map[string]string{
 						"key_id":          "key-1",
 						"organization_id": "org-7",
 						"api_key":         sourceMask,
@@ -155,7 +143,7 @@ func TestAccCredentialSpec(t *testing.T) {
 					statecheck.ExpectKnownValue(specPartner, tfjsonpath.New("max_ttl"), knownvalue.StringExact("120m")),
 				},
 				Check: resource.ComposeTestCheckFunc(notInState(partnerKey),
-					expectPartnerSpec(t, ns, map[string]string{
+					expectSpec(t, ns, "partner-api", map[string]string{
 						"key_id":          "key-2",
 						"organization_id": "",
 						"api_key":         sourceMask,
@@ -221,7 +209,7 @@ func TestAccCredentialSpec(t *testing.T) {
 				Config:           changed,
 				ConfigVariables:  vars,
 				ConfigPlanChecks: specPlan(plancheck.ResourceActionUpdate),
-				Check: expectPartnerSpec(t, ns, map[string]string{
+				Check: expectSpec(t, ns, "partner-api", map[string]string{
 					"key_id":          "key-2",
 					"organization_id": "org-9",
 				}),
@@ -236,7 +224,7 @@ func TestAccCredentialSpec(t *testing.T) {
 				Config:           changed,
 				ConfigVariables:  vars,
 				ConfigPlanChecks: specPlan(plancheck.ResourceActionCreate),
-				Check:            expectPartnerSpec(t, ns, map[string]string{"key_id": "key-2", "api_key": sourceMask}),
+				Check:            expectSpec(t, ns, "partner-api", map[string]string{"key_id": "key-2", "api_key": sourceMask}),
 			},
 			// 6. Another name: replaced.
 			{
@@ -247,6 +235,56 @@ func TestAccCredentialSpec(t *testing.T) {
 					_, err := sys().GetCredentialSpecWithContext(ctx, "partner-api")
 					return acctest.Gone("credential spec partner-api", err)
 				},
+			},
+		},
+	})
+}
+
+// The example, applied whole: Warden reaches neither AWS nor Vault when a
+// spec or a source is written. Each keyless spec names whose identity it
+// federates, and the ID-JAG source reads its client from Vault, so it holds
+// neither the private key nor the client ID.
+func TestAccCredentialSpec_Example(t *testing.T) {
+	ns := acctest.Namespace(t)
+	ctx := context.Background()
+	sys := func() *api.Sys { return acctest.ClientIn(t, ns).Sys() }
+	const crossapp = "warden_credential_source.crossapp"
+	specs := []string{"data-reader", "partner-api", "billing-key-in-vault", "billing",
+		"gitlab-pat-per-engineer", "gitlab-ro", "crossapp-client-in-vault", "files-read"}
+	sources := []string{"aws-data", "vault-keyless", "billing-api", "gitlab", "files-crossapp"}
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheckSession(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		CheckDestroy: func(*terraform.State) error {
+			for _, name := range specs {
+				_, err := sys().GetCredentialSpecWithContext(ctx, name)
+				if err := acctest.Gone("credential spec "+name, err); err != nil {
+					return err
+				}
+			}
+			for _, name := range sources {
+				_, err := sys().GetCredentialSourceWithContext(ctx, name)
+				if err := acctest.Gone("credential source "+name, err); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		Steps: []resource.TestStep{
+			{
+				Config:          acctest.ExampleIn(t, ns, "resources/warden_credential_spec/resource.tf"),
+				ConfigVariables: config.Variables{"partner_api_key": config.StringVariable(partnerKey)},
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(crossapp, tfjsonpath.New("stored_secrets"), knownvalue.SetSizeExact(0)),
+				},
+				Check: resource.ComposeTestCheckFunc(notInState(partnerKey),
+					expectSpec(t, ns, "data-reader", map[string]string{"subject_token_source": "warden_entity"}),
+					expectSpec(t, ns, "partner-api", map[string]string{"api_key": sourceMask}),
+					expectSource(t, ns, "files-crossapp", map[string]string{
+						"secret_spec": "crossapp-client-in-vault",
+						"client_id":   "",
+						"private_key": "",
+					})),
 			},
 		},
 	})

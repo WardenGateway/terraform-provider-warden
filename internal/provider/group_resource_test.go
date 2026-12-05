@@ -43,8 +43,8 @@ func withPilot(t *testing.T, example, block string) string {
 const pilotUpdated = `resource "warden_group" "sales_pilot" {
   name        = "sales-pilot"
   type        = "virtual"
-  description = "The sales assistants, trying the support role."
-  roles       = [warden_role.support.name]
+  description = "The sales assistants, holding the floor."
+  roles       = [warden_role.catalog.name]
   valid_until = "2027-09-30T23:59:59.5Z"
   rules = [
     {
@@ -79,7 +79,7 @@ func TestAccGroup(t *testing.T) {
 	updated := withPilot(t, example, pilotUpdated)
 	// The same, with the description changed again and the end removed, so
 	// cleared: an update to apply after a change made with the client.
-	again := strings.Replace(strings.Replace(updated, ", trying the support role", "", 1),
+	again := strings.Replace(strings.Replace(updated, ", holding the floor", "", 1),
 		"  valid_until = \"2027-09-30T23:59:59.5Z\"\n", "", 1)
 	static := withPilot(t, example, pilotStatic)
 
@@ -95,7 +95,7 @@ func TestAccGroup(t *testing.T) {
 		statecheck.ExpectKnownValue(groupSupport, tfjsonpath.New("namespace_path"), knownvalue.StringExact(ns)),
 		statecheck.ExpectKnownValue(groupSupport, tfjsonpath.New("id"), knownvalue.NotNull()),
 		statecheck.ExpectKnownValue(groupSupport, tfjsonpath.New("roles"),
-			knownvalue.SetExact([]knownvalue.Check{knownvalue.StringExact("support-agent")})),
+			knownvalue.SetExact([]knownvalue.Check{knownvalue.StringExact("model-catalog")})),
 		statecheck.ExpectKnownValue(groupSupport, tfjsonpath.New("members"), knownvalue.SetExact(nil)),
 		statecheck.ExpectKnownValue(groupSupport, tfjsonpath.New("valid_until"), knownvalue.Null()),
 		statecheck.ExpectKnownValue(groupSupport, tfjsonpath.New("metadata"), knownvalue.MapExact(nil)),
@@ -148,7 +148,7 @@ func TestAccGroup(t *testing.T) {
 				Check: func(*terraform.State) error {
 					got, err := read("sales-pilot")
 					if err != nil || got.Type != "virtual" || got.ValidUntil != "2027-06-30T23:59:59Z" ||
-						got.Metadata["ticket"] != "OPS-1234" || !slices.Equal(got.Roles, []string{"support-agent"}) ||
+						got.Metadata["ticket"] != "OPS-1234" || !slices.Equal(got.Roles, []string{"model-catalog"}) ||
 						len(got.Rules) != 2 || !slices.Equal(got.Rules[1]["workload"], []string{"/sales/*"}) {
 						return fmt.Errorf("Warden has %+v, %v", got, err)
 					}
@@ -175,7 +175,7 @@ func TestAccGroup(t *testing.T) {
 				Check: func(*terraform.State) error {
 					want := map[string][]string{"mount": {"auth/spiffe/"}, "workload": {"/sales/assistant", "/sales/*"}}
 					got, err := read("sales-pilot")
-					if err != nil || !strings.Contains(got.Description, "trying") || len(got.Metadata) != 0 ||
+					if err != nil || !strings.Contains(got.Description, "holding") || len(got.Metadata) != 0 ||
 						got.ValidUntil != "2027-09-30T23:59:59.5Z" || len(got.Rules) != 1 ||
 						!maps.EqualFunc(got.Rules[0], want, slices.Equal) {
 						return fmt.Errorf("Warden has %+v, %v", got, err)

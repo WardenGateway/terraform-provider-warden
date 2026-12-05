@@ -21,7 +21,10 @@ resource "warden_provider_mount" "anthropic" {
   }
 }
 
-# The API key, kept in Warden on its built-in local source.
+# The API key, kept in Warden on its built-in local source: the quick start,
+# so the example stands alone. Warden recommends a keyless anthropic source
+# instead, which holds no key but needs Warden's OIDC issuer, set from the
+# root with warden_oidc_issuer.
 resource "warden_credential_spec" "anthropic" {
   name              = "anthropic-support"
   source            = "local"
@@ -49,7 +52,8 @@ resource "warden_policy" "claude_messages" {
 # and the mount it is for, where discovery offers it to the agents that sign
 # in at the mount's auto_auth_path. A group grants it. key_proof_only refuses
 # a bearer credential: the agent proves it holds the key of its DPoP-bound
-# ticket, or of the client certificate it presents to Warden.
+# ticket, or of the client certificate it presents to Warden. On the mesh,
+# that is an X.509-SVID over mTLS; a JWT-SVID is a bearer token.
 resource "warden_role" "support" {
   name           = "support-agent"
   description    = "Answers customers' questions with Claude."
