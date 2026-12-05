@@ -85,16 +85,17 @@ type groupResource struct {
 }
 
 type groupModel struct {
-	Namespace   types.String `tfsdk:"namespace"`
-	Name        types.String `tfsdk:"name"`
-	Type        types.String `tfsdk:"type"`
-	Description types.String `tfsdk:"description"`
-	Roles       types.Set    `tfsdk:"roles"`
-	Rules       types.List   `tfsdk:"rules"`
-	Members     types.Set    `tfsdk:"members"`
-	ValidUntil  types.String `tfsdk:"valid_until"`
-	Metadata    types.Map    `tfsdk:"metadata"`
-	ID          types.String `tfsdk:"id"`
+	Namespace     types.String `tfsdk:"namespace"`
+	Name          types.String `tfsdk:"name"`
+	Type          types.String `tfsdk:"type"`
+	Description   types.String `tfsdk:"description"`
+	Roles         types.Set    `tfsdk:"roles"`
+	Rules         types.List   `tfsdk:"rules"`
+	Members       types.Set    `tfsdk:"members"`
+	ValidUntil    types.String `tfsdk:"valid_until"`
+	Metadata      types.Map    `tfsdk:"metadata"`
+	ID            types.String `tfsdk:"id"`
+	NamespacePath types.String `tfsdk:"namespace_path"`
 }
 
 type groupMemberModel struct {
@@ -246,6 +247,14 @@ func (r *groupResource) Schema(_ context.Context, _ resource.SchemaRequest, resp
 				Computed:            true,
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
+			"namespace_path": schema.StringAttribute{
+				MarkdownDescription: "The group's namespace, named from the root: `team-a`, or `/` for the root. " +
+					"It is the form `warden_entity`'s `sponsor.namespace` takes, unlike `namespace`, which is " +
+					"relative to the provider's. An entity in a namespace below the group's names the group as " +
+					"its sponsor with it: `sponsor = { group = warden_group.platform.name, namespace = " +
+					"warden_group.platform.namespace_path }`. Known at plan when `namespace` is.",
+				Computed: true,
+			},
 		},
 	}
 }
@@ -258,6 +267,25 @@ func (r *groupResource) IdentitySchema(_ context.Context, _ resource.IdentitySch
 
 func (r *groupResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
 	r.data = providerData(req.ProviderData, &resp.Diagnostics)
+}
+
+// namespacePath is the namespace_path of a group in relative, its
+// namespace: unknown until the provider is configured.
+func (r *groupResource) namespacePath(relative types.String) types.String {
+	if r.data == nil {
+		return types.StringUnknown()
+	}
+	return pathFromRoot(r.data.SignIn().Namespace, relative)
+}
+
+// pathFromRoot is relative, a resource's namespace, named from the root,
+// provider being the provider's namespace: "/" for the root, as
+// warden_entity's sponsor.namespace takes it. Unknown while relative is.
+func pathFromRoot(provider string, relative types.String) types.String {
+	if relative.IsUnknown() {
+		return types.StringUnknown()
+	}
+	return types.StringValue(fromRoot(strings.Trim(provider+"/"+relative.ValueString(), "/")))
 }
 
 // trustedMounts checks a rule's mount selector: every rule has one, and an
@@ -378,8 +406,11 @@ func membershipEnded(out *diag.Diagnostics, o diags.Object, m groupMemberModel, 
 			entity, o.Name, until))
 }
 
-// ModifyPlan reports the members whose membership has ended. A read keeps
-// them, marked expired, so a group nobody changes has no diff; the next write
+// ModifyPlan gives namespace_path, so an entity's sponsor that names it is
+// known at plan. A namespace known only at apply is known when Terraform
+// plans again before Create or Update, so they need not set it. ModifyPlan
+// also reports the members whose membership has ended. A read keeps them,
+// marked expired, so a group nobody changes has no diff; the next write
 // drops them.
 func (r *groupResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
@@ -390,6 +421,7 @@ func (r *groupResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanR
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("namespace_path"), r.namespacePath(plan.Namespace))...)
 	ended, d := endedMembers(ctx, plan.Members, time.Now())
 	resp.Diagnostics.Append(d...)
 	writes := req.State.Raw.IsNull() || !req.Plan.Raw.Equal(req.State.Raw)
@@ -576,6 +608,7 @@ func (r *groupResource) Read(ctx context.Context, req resource.ReadRequest, resp
 		return
 	}
 	resp.Diagnostics.Append(state.fromGroup(ctx, got)...)
+	state.NamespacePath = r.namespacePath(state.Namespace)
 	resp.Diagnostics.Append(setHash(ctx, resp.Private, got.Hash)...)
 	if resp.Diagnostics.HasError() {
 		return

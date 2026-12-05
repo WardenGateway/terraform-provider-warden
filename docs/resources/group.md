@@ -127,6 +127,7 @@ resource "warden_group" "support_of_record" {
 ### Read-Only
 
 - `id` (String) The group's ID, which Warden gives it.
+- `namespace_path` (String) The group's namespace, named from the root: `team-a`, or `/` for the root. It is the form `warden_entity`'s `sponsor.namespace` takes, unlike `namespace`, which is relative to the provider's. An entity in a namespace below the group's names the group as its sponsor with it: `sponsor = { group = warden_group.platform.name, namespace = warden_group.platform.namespace_path }`. Known at plan when `namespace` is.
 
 <a id="nestedatt--members"></a>
 ### Nested Schema for `members`

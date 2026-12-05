@@ -277,7 +277,7 @@ func (r *entityResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 					"namespace": schema.StringAttribute{
 						MarkdownDescription: "The group's namespace, named from the root, not from the " +
 							"provider's: the entity's own or one above it, such as `team-a`, or `/` for the root. " +
-							"Left out, the entity's own.",
+							"A `warden_group`'s `namespace_path` gives it. Left out, the entity's own.",
 						Optional:   true,
 						Validators: []validator.String{tfutil.AbsoluteNamespace()},
 					},
