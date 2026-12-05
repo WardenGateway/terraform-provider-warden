@@ -44,6 +44,9 @@ func TestValidators(t *testing.T) {
 		{"PolicyName", PolicyName(),
 			[]string{"read-only", "default", "default-cbp", "a.b_c"},
 			[]string{"Read", "a b", "-a", ""}},
+		{"GrantedPolicyName", GrantedPolicyName(),
+			[]string{"read-only", "defaults", "my-default", "roots", "a.b_c"},
+			[]string{"default", "default-cbp", "default-x", "root", "Read", "a b", ""}},
 		{"CustomPolicyName", CustomPolicyName(),
 			[]string{"read-only", "defaults", "my-default", "roots"},
 			[]string{"default", "default-cbp", "default-x", "Read", "root"}},
@@ -135,6 +138,11 @@ func TestValidatorMessages(t *testing.T) {
 			`A mount resource's mount_path is always right.`},
 		{RoleName(), "warden-admin", `"warden-admin" can't be used: names starting with "warden-", in any case, are ` +
 			`the built-in roles', which are read-only.`},
+		{GrantedPolicyName(), "root", `"root" can't be used: Warden refuses to grant "root" through a role: it ` +
+			`would make a root token.`},
+		{GrantedPolicyName(), "default-cbp", `"default-cbp" can't be used: "default" and names starting with ` +
+			`"default-" are reserved for the built-in policies, which every request holds already: Warden would ` +
+			`drop it from the role.`},
 		{CustomPolicyName(), "default-cbp", `"default-cbp" can't be used: "default" and names starting with "default-" ` +
 			`are the built-in policies: manage one with warden_builtin_policy.`},
 		{UTCTime(), "2026-12-31T23:00:00+01:00", `"2026-12-31T23:00:00+01:00" can't be used: Warden stores times in ` +
