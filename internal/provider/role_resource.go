@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -282,7 +281,7 @@ func (r *roleResource) Create(ctx context.Context, req resource.CreateRequest, r
 
 	// The role exists: save it before anything else can fail.
 	resp.Diagnostics.Append(tfutil.SaveCreated(ctx, &resp.State, plan, resp.Identity, plan.identity())...)
-	resp.Diagnostics.Append(setRoleHash(ctx, resp.Private, out.Hash)...)
+	resp.Diagnostics.Append(setHash(ctx, resp.Private, out.Hash)...)
 	diags.AddWarnings(&resp.Diagnostics, action, out.Warnings)
 	if resp.Diagnostics.HasError() {
 		return
@@ -322,7 +321,7 @@ func (r *roleResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		return
 	}
 	resp.Diagnostics.Append(state.fromRole(ctx, got)...)
-	resp.Diagnostics.Append(setRoleHash(ctx, resp.Private, got.Hash)...)
+	resp.Diagnostics.Append(setHash(ctx, resp.Private, got.Hash)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -341,7 +340,7 @@ func (r *roleResource) Update(ctx context.Context, req resource.UpdateRequest, r
 	}
 	o := plan.object()
 	action := "Updating role " + o.Name
-	hash, d := roleHash(ctx, req.Private, o)
+	hash, d := storedHash(ctx, req.Private, o)
 	resp.Diagnostics.Append(d...)
 	in, d := plan.input(ctx)
 	resp.Diagnostics.Append(d...)
@@ -353,16 +352,16 @@ func (r *roleResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		diags.AddError(&resp.Diagnostics, r.data, action, err)
 		return
 	}
-	out, err := updateRole(ctx, sysRoles{c.Sys()}, o.Name, hash, in)
+	out, err := updateRole(ctx, c.Sys(), o.Name, hash, in)
 	switch {
-	case errors.Is(err, errRoleChanged):
+	case errors.Is(err, errChanged):
 		diags.Changed(&resp.Diagnostics, o)
 		return
 	case err != nil:
 		diags.AddError(&resp.Diagnostics, r.data, action, err)
 		return
 	}
-	resp.Diagnostics.Append(setRoleHash(ctx, resp.Private, out.Hash)...)
+	resp.Diagnostics.Append(setHash(ctx, resp.Private, out.Hash)...)
 	diags.AddWarnings(&resp.Diagnostics, action, out.Warnings)
 	resp.Diagnostics.Append(plan.fromRole(ctx, out)...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
@@ -425,85 +424,16 @@ func (r *roleResource) ImportState(ctx context.Context, req resource.ImportState
 	})...)
 }
 
-// errRoleChanged is an update Warden refused because the role is not the
-// version Terraform read: another write, or a delete, came in between.
-var errRoleChanged = errors.New("the role changed since Terraform read it")
-
-// roles is what the role resource's update calls, for the unit tests' fake.
-type roles interface {
-	Read(ctx context.Context, name string) (*api.Role, error)
-	Update(ctx context.Context, name string, in *api.RoleInput) (*api.Role, error)
-}
-
-type sysRoles struct{ sys *api.Sys }
-
-func (s sysRoles) Read(ctx context.Context, name string) (*api.Role, error) {
-	return s.sys.ReadRoleWithContext(ctx, name)
-}
-
-func (s sysRoles) Update(ctx context.Context, name string, in *api.RoleInput) (*api.Role, error) {
-	return s.sys.UpdateRoleWithContext(ctx, name, in)
-}
-
 // updateRole writes in over the version of the role whose hash is hash.
-// Warden answers 404 for a role deleted since, and 409 for one with another
-// hash. A 409 is also a namespace being created or deleted, so the role is
-// read: gone or with another hash, it changed since Terraform read it; with
-// the same hash, the 409 is the server's to explain. No text is matched.
-func updateRole(ctx context.Context, r roles, name, hash string, in api.RoleInput) (*api.Role, error) {
+func updateRole(ctx context.Context, sys *api.Sys, name, hash string, in api.RoleInput) (*api.Role, error) {
 	in.ExpectedHash = hash
-	out, err := r.Update(ctx, name, &in)
-	switch {
-	case err == nil:
-		return out, nil
-	case diags.NotFound(err):
-		return nil, errRoleChanged
-	case !diags.Conflict(err):
-		return nil, err
-	}
-	got, rerr := r.Read(ctx, name)
-	switch {
-	case diags.NotFound(rerr):
-		return nil, errRoleChanged
-	case rerr != nil:
-		// The read failed: the update's refusal is still the answer.
-		return nil, err
-	case got.Hash != hash:
-		return nil, errRoleChanged
-	}
-	return nil, err
-}
-
-// roleHashKey is the private-state key of the role's hash: the version the
-// state's content is, which the next update must be over.
-const roleHashKey = "hash"
-
-// setRoleHash keeps hash in private state, as a JSON string: private state
-// holds JSON only.
-func setRoleHash(ctx context.Context, private privateSetter, hash string) diag.Diagnostics {
-	b, err := json.Marshal(hash)
-	if err != nil {
-		var d diag.Diagnostics
-		d.AddError("Can't keep the role's hash", err.Error())
-		return d
-	}
-	return private.SetKey(ctx, roleHashKey, b)
-}
-
-// roleHash is the hash private state keeps. Create, Read and Update all set
-// it, so it is missing only from a state no Read has seen since it was made
-// by other means.
-func roleHash(ctx context.Context, private privateGetter, o diags.Object) (string, diag.Diagnostics) {
-	b, d := private.GetKey(ctx, roleHashKey)
-	if d.HasError() {
-		return "", d
-	}
-	var hash string
-	if err := json.Unmarshal(b, &hash); err != nil || hash == "" {
-		d.AddError(fmt.Sprintf("No version of %s %s to write over", o.Kind, o.Name),
-			fmt.Sprintf("Terraform writes a role only over the version it read, and the state has none for "+
-				"%s %s. Run apply again without -refresh=false: the refresh reads it.", o.Kind, o.Name))
-		return "", d
-	}
-	return hash, d
+	return writeOver(ctx, hash,
+		func(ctx context.Context) (*api.Role, error) { return sys.UpdateRoleWithContext(ctx, name, &in) },
+		func(ctx context.Context) (string, error) {
+			got, err := sys.ReadRoleWithContext(ctx, name)
+			if err != nil {
+				return "", err
+			}
+			return got.Hash, nil
+		})
 }

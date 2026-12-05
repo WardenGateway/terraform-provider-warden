@@ -35,6 +35,12 @@ func TestValidators(t *testing.T) {
 		{"RoleName", RoleName(),
 			[]string{"deployer", "wardenx", "my-warden-role", "warden"},
 			[]string{"warden-admin", "Warden-X", "WARDEN-", "-a"}},
+		{"GrantedRoleName", GrantedRoleName(),
+			[]string{"deployer", "warden-admin", "warden-security-admin", "warden-roots"},
+			[]string{"warden-root", "-a", "a b", ""}},
+		{"FactName", FactName(),
+			[]string{"mount", "repo", "k8s.io/namespace", "a:b", "x_y-z", strings.Repeat("a", 64)},
+			[]string{"", "/path", "Repo", "a b", "é", strings.Repeat("a", 65)}},
 		{"SourceName", SourceName(),
 			[]string{"vault-prod", "locals", "my-local", "Local", "LOCAL"},
 			[]string{"local", "", "-a", "a b"}},
@@ -56,6 +62,9 @@ func TestValidators(t *testing.T) {
 		{"MountPath", MountPath(),
 			[]string{"ci", "databases/pg", "my-tune", "tune", "my/sys", "roles", "x/gateways"},
 			[]string{"/ci", "ci/", "a//b", "sys", "systems", "authors", "audit-x", "x/role/y", "gateway", "-x", "_x", "a/tune"}},
+		{"AuthMountRef", AuthMountRef(),
+			[]string{"auth/ci/", "auth/team/ci/"},
+			[]string{"auth/ci", "ci/", "ci", "auth/", "aws/", "/auth/ci/", "auth//ci/"}},
 		{"MountRef", MountRef(),
 			[]string{"auth/ci/", "aws/", "databases/pg/"},
 			[]string{"auth/ci", "/auth/ci/", "auth//ci/", "/"}},
@@ -66,8 +75,9 @@ func TestValidators(t *testing.T) {
 			[]string{"dev", "team-a/dev", "a/role", "a/sys"},
 			[]string{"", "/dev", "dev/", "a//b", ".", "a/.."}},
 		{"UTCTime", UTCTime(),
-			[]string{"2026-12-31T23:00:00Z", "2026-12-31T23:00:00.5Z"},
-			[]string{"2026-12-31", "2026-12-31T23:00:00+01:00", "tomorrow"}},
+			[]string{"2026-12-31T23:00:00Z", "2026-12-31T23:00:00.5Z", "2026-12-31T23:00:00.000000001Z"},
+			[]string{"2026-12-31", "2026-12-31T23:00:00+01:00", "tomorrow", "2026-12-31T23:00:00.500Z",
+				"2026-12-31T23:00:00.0Z", "2026-12-31T23:00:00+00:00"}},
 		{"NoSurroundingSpace", NoSurroundingSpace(),
 			[]string{"a b", "x"},
 			[]string{" a", "a ", "a\n"}},
@@ -136,8 +146,14 @@ func TestValidatorMessages(t *testing.T) {
 		{MountPath(), "authors", `"authors" can't be used: Warden refuses a mount path starting with "auth".`},
 		{MountRef(), "auth/ci", `"auth/ci" can't be used: Warden names a mount with a trailing slash: write "auth/ci/". ` +
 			`A mount resource's mount_path is always right.`},
+		{AuthMountRef(), "ci/", `"ci/" can't be used: Warden names an auth mount auth/<path>/, such as "auth/ci/". ` +
+			`A warden_auth_<method>'s mount_path is always right.`},
+		{AuthMountRef(), "auth/ci", `"auth/ci" can't be used: Warden names a mount with a trailing slash: write ` +
+			`"auth/ci/". A mount resource's mount_path is always right.`},
 		{RoleName(), "warden-admin", `"warden-admin" can't be used: names starting with "warden-", in any case, are ` +
 			`the built-in roles', which are read-only.`},
+		{GrantedRoleName(), "warden-root", `"warden-root" can't be used: only a group the server's bootstrap ` +
+			`block declares grants "warden-root".`},
 		{GrantedPolicyName(), "root", `"root" can't be used: Warden refuses to grant "root" through a role: it ` +
 			`would make a root token.`},
 		{GrantedPolicyName(), "default-cbp", `"default-cbp" can't be used: "default" and names starting with ` +
@@ -147,6 +163,8 @@ func TestValidatorMessages(t *testing.T) {
 			`are the built-in policies: manage one with warden_builtin_policy.`},
 		{UTCTime(), "2026-12-31T23:00:00+01:00", `"2026-12-31T23:00:00+01:00" can't be used: Warden stores times in ` +
 			`UTC; write "2026-12-31T22:00:00Z".`},
+		{UTCTime(), "2026-12-31T23:00:00.500Z", `"2026-12-31T23:00:00.500Z" can't be used: Warden writes this ` +
+			`time "2026-12-31T23:00:00.5Z", and its reads return that: write it so.`},
 		{SourceName(), "local", `"local" can't be used: every namespace has a built-in source named "local", ` +
 			`which a spec names as it is: choose another name.`},
 		{NotEmptySetting(), "", `"" can't be used: an empty value reads back as no value; remove the key to clear it.`},

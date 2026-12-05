@@ -1,8 +1,6 @@
 package provider
 
 import (
-	"context"
-	"errors"
 	"maps"
 	"slices"
 	"testing"
@@ -114,91 +112,5 @@ func TestRoleFromRole(t *testing.T) {
 			m.ProviderPath.ValueString() != "p/" || !m.GovernedOnly.ValueBool() || !m.KeyProofOnly.ValueBool() {
 			t.Errorf("%s: fromRole = %+v", tt.name, m)
 		}
-	}
-}
-
-// fakeRoles answers each call with the next scripted answer of its kind, and
-// records the expected_hash of each update.
-type fakeRoles struct {
-	t       *testing.T
-	reads   []answer[*api.Role]
-	updates []answer[*api.Role]
-	calls   []string
-	hashes  []string
-}
-
-func (f *fakeRoles) Read(context.Context, string) (*api.Role, error) {
-	f.calls = append(f.calls, "read")
-	return next(f.t, &f.reads, "read")
-}
-
-func (f *fakeRoles) Update(_ context.Context, _ string, in *api.RoleInput) (*api.Role, error) {
-	f.calls = append(f.calls, "update")
-	f.hashes = append(f.hashes, in.ExpectedHash)
-	return next(f.t, &f.updates, "update")
-}
-
-func TestUpdateRole(t *testing.T) {
-	var (
-		conflict  = &api.ResponseError{StatusCode: 409, Errors: []string{"conflict"}}
-		notFound  = &api.ResponseError{StatusCode: 404, Errors: []string{`role "support-agent" not found`}}
-		forbidden = &api.ResponseError{StatusCode: 403, Errors: []string{"permission denied"}}
-		badInput  = &api.ResponseError{StatusCode: 400, Errors: []string{"invalid skill"}}
-		atH1      = answer[*api.Role]{v: &api.Role{Hash: "h1"}}
-		atH2      = answer[*api.Role]{v: &api.Role{Hash: "h2"}}
-	)
-	tests := []struct {
-		name      string
-		updates   []answer[*api.Role]
-		reads     []answer[*api.Role]
-		wantErr   error
-		wantCalls []string
-	}{
-		{"written", []answer[*api.Role]{atH2}, nil, nil, []string{"update"}},
-		{"a 409, the role at another hash: changed", []answer[*api.Role]{{err: conflict}},
-			[]answer[*api.Role]{atH2}, errRoleChanged, []string{"update", "read"}},
-		{"a 409, the role gone: changed", []answer[*api.Role]{{err: conflict}},
-			[]answer[*api.Role]{{err: notFound}}, errRoleChanged, []string{"update", "read"}},
-		{"a 409, the role at the hash read: the server's", []answer[*api.Role]{{err: conflict}},
-			[]answer[*api.Role]{atH1}, conflict, []string{"update", "read"}},
-		{"a 409, the read refused: the server's", []answer[*api.Role]{{err: conflict}},
-			[]answer[*api.Role]{{err: forbidden}}, conflict, []string{"update", "read"}},
-		{"a 404: deleted since", []answer[*api.Role]{{err: notFound}}, nil, errRoleChanged, []string{"update"}},
-		{"a 400: the server's, no read", []answer[*api.Role]{{err: badInput}}, nil, badInput, []string{"update"}},
-	}
-	for _, tt := range tests {
-		f := &fakeRoles{t: t, updates: tt.updates, reads: tt.reads}
-		out, err := updateRole(t.Context(), f, "support-agent", "h1", api.RoleInput{})
-		if !errors.Is(err, tt.wantErr) {
-			t.Errorf("%s: err = %v, want %v", tt.name, err, tt.wantErr)
-		}
-		if tt.wantErr == nil && (out == nil || out.Hash != "h2") {
-			t.Errorf("%s: out = %+v, want the written role", tt.name, out)
-		}
-		if !slices.Equal(f.calls, tt.wantCalls) {
-			t.Errorf("%s: calls = %v, want %v", tt.name, f.calls, tt.wantCalls)
-		}
-		if !slices.Equal(f.hashes, []string{"h1"}) {
-			t.Errorf("%s: expected_hash sent = %q, want h1", tt.name, f.hashes)
-		}
-	}
-}
-
-func TestRoleHash(t *testing.T) {
-	ctx := t.Context()
-	o := roleOf(t, nil, nil).object()
-	p := private{}
-	if _, d := roleHash(ctx, p, o); !d.HasError() || d[0].Summary() != "No version of role support-agent to write over" {
-		t.Errorf("no hash: diagnostics = %v", d)
-	}
-	if d := setRoleHash(ctx, p, "9f86d08"); d.HasError() {
-		t.Fatal(d)
-	}
-	// Private state holds JSON only.
-	if string(p[roleHashKey]) != `"9f86d08"` {
-		t.Errorf("private state holds %s, want a JSON string", p[roleHashKey])
-	}
-	if h, d := roleHash(ctx, p, o); d.HasError() || h != "9f86d08" {
-		t.Errorf("roleHash = %q, %v; want 9f86d08", h, d)
 	}
 }

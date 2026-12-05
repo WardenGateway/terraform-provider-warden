@@ -1,0 +1,60 @@
+# The mesh's workloads sign in with their SVIDs. A SPIFFE ID's path, such as
+# /support/triage, is published as the fact "workload", beside the built-in
+# facts such as "trust_domain".
+resource "warden_auth_spiffe" "mesh" {
+  path            = "spiffe"
+  bound_audiences = ["warden"]
+  facts           = { path = "workload" }
+}
+
+# Claude, through Warden, for the agents that sign in at the mesh.
+resource "warden_provider_mount" "anthropic" {
+  path   = "anthropic"
+  type   = "anthropic"
+  config = { auto_auth_path = warden_auth_spiffe.mesh.mount_path }
+}
+
+# The role the groups grant: warden_role shows what else a role holds.
+resource "warden_role" "support" {
+  name          = "support-agent"
+  description   = "Answers customers' questions with Claude."
+  provider_path = warden_provider_mount.anthropic.mount_path
+}
+
+# Every workload under /support/ is a support agent. A virtual group lists
+# no members: a caller is one when the facts of its sign-in match a rule.
+resource "warden_group" "support_agents" {
+  name        = "support-agents"
+  type        = "virtual"
+  description = "The mesh's support workloads."
+  roles       = [warden_role.support.name]
+  rules = [
+    {
+      mount    = [warden_auth_spiffe.mesh.mount_path] # every rule names the mounts it trusts
+      workload = ["/support/*"]                       # * stops at a slash
+    },
+  ]
+}
+
+# The sales assistants try the role until the pilot ends: the one in prod,
+# and any in staging. A caller that matches either rule is a member; a rule
+# matches when every fact it selects has one of the values listed.
+resource "warden_group" "sales_pilot" {
+  name        = "sales-pilot"
+  type        = "virtual"
+  roles       = [warden_role.support.name]
+  valid_until = "2027-06-30T23:59:59Z"
+  metadata    = { ticket = "OPS-1234" }
+  rules = [
+    {
+      mount        = [warden_auth_spiffe.mesh.mount_path]
+      trust_domain = ["prod.acme.com"]
+      workload     = ["/sales/assistant"]
+    },
+    {
+      mount        = [warden_auth_spiffe.mesh.mount_path]
+      trust_domain = ["staging.acme.com"]
+      workload     = ["/sales/*"]
+    },
+  ]
+}

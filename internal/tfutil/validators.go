@@ -118,6 +118,47 @@ func RoleName() validator.String {
 	}
 }
 
+// builtinRootRole is the built-in role only a group the server's bootstrap
+// block declares grants (core/identity_groups.go).
+const builtinRootRole = "warden-root"
+
+// GrantedRoleName checks a role a group grants: a name, which may be a
+// built-in role's, and not "warden-root".
+func GrantedRoleName() validator.String {
+	return rule{
+		summary:     "Invalid role name",
+		description: objectNameRule + `, not "warden-root"`,
+		check: func(v string) string {
+			if why := objectNameProblem(v); why != "" {
+				return why
+			}
+			if v == builtinRootRole {
+				return `only a group the server's bootstrap block declares grants "warden-root"`
+			}
+			return ""
+		},
+	}
+}
+
+// The name of a fact a group rule selects (helper/selector/key.go).
+var factNameRegex = regexp.MustCompile(`^[a-z0-9_.:/-]{1,64}$`)
+
+const factNameRule = `a fact name is 1 to 64 lower-case letters, digits, "_", ".", ":", "/" and "-", not starting with "/"`
+
+// FactName checks the name of a fact: a selector of a group rule.
+func FactName() validator.String {
+	return rule{
+		summary:     "Invalid fact name",
+		description: factNameRule,
+		check: func(v string) string {
+			if !factNameRegex.MatchString(v) || strings.HasPrefix(v, "/") {
+				return factNameRule
+			}
+			return ""
+		},
+	}
+}
+
 // policyNameRegex is a policy name as Warden stores it: lower case
 // (logical.CanonicalPolicyName). Warden lower-cases the name it is sent,
 // which would make the state differ from the configuration, so an upper-case
@@ -261,20 +302,41 @@ func MountRef() validator.String {
 	return rule{
 		summary:     "Invalid mount reference",
 		description: `a mount as Warden names it, ending with a slash, such as "auth/ci/"`,
+		check:       mountRefProblem,
+	}
+}
+
+func mountRefProblem(v string) string {
+	if !strings.HasSuffix(v, "/") {
+		return fmt.Sprintf("Warden names a mount with a trailing slash: write %q. A mount resource's "+
+			"mount_path is always right", v+"/")
+	}
+	if strings.HasPrefix(v, "/") {
+		return "a mount reference doesn't start with a slash"
+	}
+	for _, seg := range strings.Split(strings.TrimSuffix(v, "/"), "/") {
+		if seg == "" {
+			return "it has an empty segment"
+		}
+	}
+	return ""
+}
+
+// authPrefix starts the name of every auth mount: "auth/ci/".
+const authPrefix = "auth/"
+
+// AuthMountRef checks a reference to an auth mount, as a group rule's mount
+// selector names one: "auth/ci/", a warden_auth_<method>'s mount_path.
+func AuthMountRef() validator.String {
+	return rule{
+		summary:     "Invalid auth mount reference",
+		description: `an auth mount as Warden names it, such as "auth/ci/"`,
 		check: func(v string) string {
-			if !strings.HasSuffix(v, "/") {
-				return fmt.Sprintf("Warden names a mount with a trailing slash: write %q. A mount resource's "+
-					"mount_path is always right", v+"/")
+			if !strings.HasPrefix(v, authPrefix) || len(v) == len(authPrefix) {
+				return fmt.Sprintf("Warden names an auth mount auth/<path>/, such as %q. A warden_auth_<method>'s "+
+					"mount_path is always right", authPrefix+strings.Trim(strings.TrimPrefix(v, authPrefix), "/")+"/")
 			}
-			if strings.HasPrefix(v, "/") {
-				return "a mount reference doesn't start with a slash"
-			}
-			for _, seg := range strings.Split(strings.TrimSuffix(v, "/"), "/") {
-				if seg == "" {
-					return "it has an empty segment"
-				}
-			}
-			return ""
+			return mountRefProblem(v)
 		},
 	}
 }
@@ -335,8 +397,10 @@ func relativeNamespaceProblem(v string) string {
 	return ""
 }
 
-// UTCTime checks a time: RFC 3339, in UTC. Warden stores times in UTC, so a
-// time with another offset would read back as another string.
+// UTCTime checks a time: RFC 3339, in UTC, written as Warden writes it, with
+// no trailing zero in a fraction of a second. A read returns the time in that
+// form, so any other spelling of the instant would differ from the state, and
+// from the configuration after an import.
 func UTCTime() validator.String {
 	return rule{
 		summary:     "Invalid time",
@@ -346,8 +410,12 @@ func UTCTime() validator.String {
 			if err != nil {
 				return "a time is written in RFC 3339, in UTC, such as 2026-12-31T23:00:00Z"
 			}
-			if !strings.HasSuffix(v, "Z") {
-				return fmt.Sprintf("Warden stores times in UTC; write %q", t.UTC().Format(time.RFC3339Nano))
+			want := t.UTC().Format(time.RFC3339Nano)
+			switch {
+			case !strings.HasSuffix(v, "Z"):
+				return fmt.Sprintf("Warden stores times in UTC; write %q", want)
+			case v != want:
+				return fmt.Sprintf("Warden writes this time %q, and its reads return that: write it so", want)
 			}
 			return ""
 		},
