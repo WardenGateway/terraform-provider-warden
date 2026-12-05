@@ -232,6 +232,27 @@ func TestGroupModifyPlan(t *testing.T) {
 	}
 }
 
+// namespace_path names the group's namespace from the root, whatever the
+// provider's namespace.
+func TestPathFromRoot(t *testing.T) {
+	tests := []struct {
+		provider string
+		relative types.String
+		want     types.String
+	}{
+		{"", types.StringNull(), types.StringValue("/")},
+		{"", types.StringValue("team-a"), types.StringValue("team-a")},
+		{"acme", types.StringNull(), types.StringValue("acme")},
+		{"acme", types.StringValue("team-a/ci"), types.StringValue("acme/team-a/ci")},
+		{"acme", types.StringUnknown(), types.StringUnknown()},
+	}
+	for _, tt := range tests {
+		if got := pathFromRoot(tt.provider, tt.relative); !got.Equal(tt.want) {
+			t.Errorf("pathFromRoot(%q, %s) = %s, want %s", tt.provider, tt.relative, got, tt.want)
+		}
+	}
+}
+
 // Every rule has a mount selector, and its exact values are auth mounts as
 // Warden names them; a glob is the server's to check.
 func TestTrustedMounts(t *testing.T) {

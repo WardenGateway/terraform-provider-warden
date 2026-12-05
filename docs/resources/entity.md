@@ -122,7 +122,7 @@ Required:
 
 Optional:
 
-- `namespace` (String) The group's namespace, named from the root, not from the provider's: the entity's own or one above it, such as `team-a`, or `/` for the root. Left out, the entity's own.
+- `namespace` (String) The group's namespace, named from the root, not from the provider's: the entity's own or one above it, such as `team-a`, or `/` for the root. A `warden_group`'s `namespace_path` gives it. Left out, the entity's own.
 
 ## Import
 

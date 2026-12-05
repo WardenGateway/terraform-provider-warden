@@ -92,6 +92,7 @@ func TestAccGroup(t *testing.T) {
 	}
 	created := []statecheck.StateCheck{
 		statecheck.ExpectKnownValue(groupSupport, tfjsonpath.New("namespace"), knownvalue.Null()),
+		statecheck.ExpectKnownValue(groupSupport, tfjsonpath.New("namespace_path"), knownvalue.StringExact(ns)),
 		statecheck.ExpectKnownValue(groupSupport, tfjsonpath.New("id"), knownvalue.NotNull()),
 		statecheck.ExpectKnownValue(groupSupport, tfjsonpath.New("roles"),
 			knownvalue.SetExact([]knownvalue.Check{knownvalue.StringExact("support-agent")})),
@@ -138,7 +139,11 @@ func TestAccGroup(t *testing.T) {
 			// 1. The example: two virtual groups and a static one, with the
 			// mount, the role and the entities they name.
 			{
-				Config:            example,
+				Config: example,
+				// Known at plan, so an entity's sponsor can name it.
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectKnownValue(groupSupport, tfjsonpath.New("namespace_path"), knownvalue.StringExact(ns)),
+				}},
 				ConfigStateChecks: created,
 				Check: func(*terraform.State) error {
 					got, err := read("sales-pilot")
@@ -288,6 +293,36 @@ func TestAccGroup(t *testing.T) {
 				},
 			},
 		},
+	})
+}
+
+// A namespace known only at apply: namespace_path is unknown at plan, and
+// the apply gives it.
+func TestAccGroup_NamespaceKnownAtApply(t *testing.T) {
+	ns := acctest.Namespace(t)
+	const team = "warden_group.team"
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheckSession(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		Steps: []resource.TestStep{{
+			Config: acctest.Config(fmt.Sprintf(`
+resource "terraform_data" "ns" {
+  input = %q
+}
+
+resource "warden_group" "team" {
+  namespace = terraform_data.ns.output
+  name      = "platform-team"
+  type      = "static"
+}
+`, ns)),
+			ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectUnknownValue(team, tfjsonpath.New("namespace_path")),
+			}},
+			ConfigStateChecks: []statecheck.StateCheck{
+				statecheck.ExpectKnownValue(team, tfjsonpath.New("namespace_path"), knownvalue.StringExact(ns)),
+			},
+		}},
 	})
 }
 
