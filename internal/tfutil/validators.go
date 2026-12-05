@@ -57,6 +57,45 @@ func ObjectName() validator.String {
 	return rule{summary: "Invalid name", description: objectNameRule, check: objectNameProblem}
 }
 
+// builtinSourceName is the credential source every namespace has: no source
+// may take its name (core/credential_config_store.go).
+const builtinSourceName = "local"
+
+// SourceName checks a credential source's own name: a name, and not "local",
+// the built-in source's.
+func SourceName() validator.String {
+	return rule{
+		summary:     "Invalid source name",
+		description: objectNameRule + `, not "local"`,
+		check: func(v string) string {
+			if why := objectNameProblem(v); why != "" {
+				return why
+			}
+			if v == builtinSourceName {
+				return `every namespace has a built-in source named "local", which a spec names as it is: ` +
+					`choose another name`
+			}
+			return ""
+		},
+	}
+}
+
+// NotEmptySetting checks a value of a config map whose empty values Warden
+// keeps and the read leaves out: a declared "" would be missing after every
+// apply. Removing the key clears it.
+func NotEmptySetting() validator.String {
+	return rule{
+		summary:     "Invalid value",
+		description: "a value that is not empty",
+		check: func(v string) string {
+			if v == "" {
+				return "an empty value reads back as no value; remove the key to clear it"
+			}
+			return ""
+		},
+	}
+}
+
 // builtinRolePrefix starts every built-in role, in any case: no stored role
 // may take a name there (core/role_builtin.go).
 const builtinRolePrefix = "warden-"

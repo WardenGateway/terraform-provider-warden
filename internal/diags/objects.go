@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 )
 
 // Object names the Warden object a resource manages, for the messages about
@@ -67,4 +68,30 @@ func Changed(out *diag.Diagnostics, o Object) {
 			"would have overwritten it without showing it. Run apply again: the new plan shows what changed. "+
 			"A plan made with -refresh=false compares with the last apply, not with Warden: run it without.",
 			o.Kind, o.Name, o.where()))
+}
+
+// SecretInConfig reports keys of an object's config that Warden masks: a
+// read shows the mask, so Terraform can't compare them, and the state would
+// hold their values in clear. The plan fails on them when the type says it
+// masks them (written false); after a write it is the backstop for what the
+// plan could not check, and the values are in the state by then.
+func SecretInConfig(out *diag.Diagnostics, o Object, keys []string, written bool) {
+	summary, it, held := keys[0]+" is a secret", "it", "the state would hold its value in clear"
+	if written {
+		held = "its value is now in the state in clear"
+	}
+	if len(keys) > 1 {
+		summary, it, held = andList(keys)+" are secrets", "them", "the state would hold their values in clear"
+		if written {
+			held = "their values are now in the state in clear"
+		}
+	}
+	next := "Move " + it + " to config_wo, which is never in the plan or the state, with config_wo_version."
+	if written {
+		next = "Move " + it + " to config_wo, which is never in the plan or the state, with config_wo_version, " +
+			"and apply again."
+	}
+	out.AddAttributeError(path.Root("config"), summary,
+		fmt.Sprintf("Warden masks %s in the config of %s %s, so Terraform can't read %s back, and %s. %s",
+			andList(keys), o.Kind, o.Name, it, held, next))
 }

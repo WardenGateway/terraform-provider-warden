@@ -86,3 +86,42 @@ func TestInNamespaceBeingDeleted(t *testing.T) {
 		}
 	}
 }
+
+func TestSecretInConfig(t *testing.T) {
+	o := Object{Type: "warden_credential_source", Kind: "credential source", Name: "vault-prod"}
+	tests := []struct {
+		keys          []string
+		written       bool
+		summary, want string
+	}{
+		{[]string{"secret_id"}, false, "secret_id is a secret",
+			"Warden masks secret_id in the config of credential source vault-prod, so Terraform can't read it back, " +
+				"and the state would hold its value in clear. Move it to config_wo, which is never in the plan or the " +
+				"state, with config_wo_version."},
+		{[]string{"secret_id"}, true, "secret_id is a secret",
+			"Warden masks secret_id in the config of credential source vault-prod, so Terraform can't read it back, " +
+				"and its value is now in the state in clear. Move it to config_wo, which is never in the plan or the " +
+				"state, with config_wo_version, and apply again."},
+		{[]string{"client_secret", "private_key"}, false, "client_secret and private_key are secrets",
+			"Warden masks client_secret and private_key in the config of credential source vault-prod, so Terraform " +
+				"can't read them back, and the state would hold their values in clear. Move them to config_wo, which " +
+				"is never in the plan or the state, with config_wo_version."},
+		{[]string{"client_secret", "private_key"}, true, "client_secret and private_key are secrets",
+			"Warden masks client_secret and private_key in the config of credential source vault-prod, so Terraform " +
+				"can't read them back, and their values are now in the state in clear. Move them to config_wo, which " +
+				"is never in the plan or the state, with config_wo_version, and apply again."},
+	}
+	for _, tt := range tests {
+		var out diag.Diagnostics
+		SecretInConfig(&out, o, tt.keys, tt.written)
+		if len(out) != 1 || out[0].Severity() != diag.SeverityError {
+			t.Fatalf("%v: diagnostics = %v, want one error", tt.keys, out)
+		}
+		if got := out[0].Summary(); got != tt.summary {
+			t.Errorf("summary = %q, want %q", got, tt.summary)
+		}
+		if got := out[0].Detail(); got != tt.want {
+			t.Errorf("detail =\n%s\nwant\n%s", got, tt.want)
+		}
+	}
+}
