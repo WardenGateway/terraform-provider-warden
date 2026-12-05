@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
+	"github.com/WardenGateway/terraform-provider-warden/internal/diags"
 	"github.com/WardenGateway/terraform-provider-warden/internal/tfutil"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/stephnangue/warden/api"
 )
 
 // A credential source's or spec's config is passed through, as a provider
@@ -113,6 +116,47 @@ func keysInBoth(config, wo types.Map) diag.Diagnostics {
 		}
 	}
 	return out
+}
+
+// planSecrets fails the plan on the keys of config that the type, typeName,
+// masks, as info says: Terraform couldn't read them back, and the state would
+// hold them in clear. A key the type masks only because it doesn't declare it
+// (api_key) may be misspelled, and its error says so.
+func planSecrets(out *diag.Diagnostics, o diags.Object, typeName string, info *api.CredentialTypeInfo, config types.Map) {
+	var secret, undeclared []string
+	for _, k := range slices.Sorted(maps.Keys(config.Elements())) {
+		switch {
+		case slices.Contains(info.SensitiveFields, k):
+			secret = append(secret, k)
+		case info.Masks(k):
+			undeclared = append(undeclared, k)
+		}
+	}
+	if len(secret) > 0 {
+		diags.SecretInConfig(out, o, secret, false)
+	}
+	if len(undeclared) > 0 {
+		diags.UndeclaredInConfig(out, o, typeName, undeclared)
+	}
+}
+
+// parseDuration is v, a duration attribute its type has validated, as a
+// time.Duration. name is the attribute's, for the error.
+func parseDuration(out *diag.Diagnostics, name string, v tfutil.Duration) time.Duration {
+	d, err := tfutil.ParseDuration(v.ValueString())
+	if err != nil {
+		out.AddAttributeError(path.Root(name), "Invalid duration", err.Error())
+	}
+	return d
+}
+
+// changedDuration is what an update sends for a duration: now when it
+// differs from was, else nil, and Warden keeps its value.
+func changedDuration(now, was time.Duration) *time.Duration {
+	if now == was {
+		return nil
+	}
+	return &now
 }
 
 // stringSet is vs as a set attribute: empty, never null, when vs is.

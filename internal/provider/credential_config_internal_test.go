@@ -5,9 +5,13 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/WardenGateway/terraform-provider-warden/internal/diags"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/stephnangue/warden/api"
 )
 
 func mapOf(t *testing.T, m map[string]string) types.Map {
@@ -182,5 +186,47 @@ func TestStringSet(t *testing.T) {
 	got, d = stringSet(ctx, []string{"secret_id", "token"})
 	if d.HasError() || len(got.Elements()) != 2 {
 		t.Errorf("stringSet = %v, want two elements", got)
+	}
+}
+
+func TestPlanSecrets(t *testing.T) {
+	o := diags.Object{Type: "warden_credential_spec", Kind: "credential spec", Name: "partner-api"}
+	apiKey := &api.CredentialTypeInfo{Type: "api_key", SensitiveFields: []string{"api_key"},
+		UndeclaredFieldsSensitive: true, DeclaredFields: []string{"api_key", "secret_path"}}
+	hvault := &api.CredentialTypeInfo{Type: "hvault", SensitiveFields: []string{"secret_id", "token"}}
+	tests := []struct {
+		name   string
+		info   *api.CredentialTypeInfo
+		config map[string]string
+		want   []string
+	}{
+		{"a secret and a key the type doesn't declare", apiKey,
+			map[string]string{"api_key": "k", "secret_path": "p", "api_ky": "k"},
+			[]string{"api_key is a secret", "api_ky is not a key of the api_key type"}},
+		{"declared keys only", apiKey, map[string]string{"secret_path": "p"}, nil},
+		{"a type that declares none: only its secrets", hvault,
+			map[string]string{"role_id": "r", "secret_id": "s", "token": "t"},
+			[]string{"secret_id and token are secrets"}},
+		{"no config", hvault, nil, nil},
+	}
+	for _, tt := range tests {
+		var out diag.Diagnostics
+		planSecrets(&out, o, tt.info.Type, tt.info, mapOf(t, tt.config))
+		var got []string
+		for _, d := range out {
+			got = append(got, d.Summary())
+		}
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("%s: errors %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestChangedDuration(t *testing.T) {
+	if got := changedDuration(time.Hour, time.Hour); got != nil {
+		t.Errorf("changedDuration(1h, 1h) = %v, want nil", *got)
+	}
+	if got := changedDuration(0, time.Hour); got == nil || *got != 0 {
+		t.Errorf("changedDuration(0, 1h) = %v, want 0s", got)
 	}
 }

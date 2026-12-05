@@ -125,3 +125,35 @@ func TestSecretInConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestUndeclaredInConfig(t *testing.T) {
+	o := Object{Type: "warden_credential_spec", Kind: "credential spec", Name: "partner-api"}
+	tests := []struct {
+		keys          []string
+		summary, want string
+	}{
+		{[]string{"api_ky"}, "api_ky is not a key of the api_key type",
+			"The api_key type doesn't declare api_ky, so Warden takes it for part of the credential of credential " +
+				"spec partner-api, and masks it: Terraform can't read it back, and the state would hold its value in " +
+				"clear. If it is misspelled, correct it. If it is part of the credential, move it to config_wo, with " +
+				"config_wo_version."},
+		{[]string{"region", "tenant"}, "region and tenant are not keys of the api_key type",
+			"The api_key type doesn't declare region and tenant, so Warden takes them for part of the credential of " +
+				"credential spec partner-api, and masks them: Terraform can't read them back, and the state would hold " +
+				"their values in clear. If they are misspelled, correct them. If they are part of the credential, " +
+				"move them to config_wo, with config_wo_version."},
+	}
+	for _, tt := range tests {
+		var out diag.Diagnostics
+		UndeclaredInConfig(&out, o, "api_key", tt.keys)
+		if len(out) != 1 || out[0].Severity() != diag.SeverityError {
+			t.Fatalf("%v: diagnostics = %v, want one error", tt.keys, out)
+		}
+		if got := out[0].Summary(); got != tt.summary {
+			t.Errorf("summary = %q, want %q", got, tt.summary)
+		}
+		if got := out[0].Detail(); got != tt.want {
+			t.Errorf("detail =\n%s\nwant\n%s", got, tt.want)
+		}
+	}
+}
