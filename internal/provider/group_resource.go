@@ -440,9 +440,9 @@ func (m groupModel) input(ctx context.Context) (api.GroupInput, diag.Diagnostics
 	return in, out
 }
 
-// timeValue is a time Warden returned, "" for none: null, as the
+// nullIfEmpty is a string Warden returned, "" for none: null, as the
 // configuration leaves it out.
-func timeValue(s string) types.String {
+func nullIfEmpty(s string) types.String {
 	if s == "" {
 		return types.StringNull()
 	}
@@ -467,7 +467,7 @@ func (m *groupModel) fromGroup(ctx context.Context, got *api.Group) diag.Diagnos
 	}
 	members := make([]groupMemberModel, 0, len(got.Members))
 	for _, gm := range got.Members {
-		members = append(members, groupMemberModel{Entity: types.StringValue(gm.Name), Until: timeValue(gm.Until)})
+		members = append(members, groupMemberModel{Entity: types.StringValue(gm.Name), Until: nullIfEmpty(gm.Until)})
 	}
 	memberSet, d := types.SetValueFrom(ctx, groupMemberType, members)
 	out.Append(d...)
@@ -479,7 +479,7 @@ func (m *groupModel) fromGroup(ctx context.Context, got *api.Group) diag.Diagnos
 	m.Roles = set
 	m.Rules = rules
 	m.Members = memberSet
-	m.ValidUntil = timeValue(got.ValidUntil)
+	m.ValidUntil = nullIfEmpty(got.ValidUntil)
 	m.Metadata = metadata
 	return out
 }
