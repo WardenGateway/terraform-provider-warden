@@ -152,6 +152,7 @@ func (p *WardenProvider) Resources(_ context.Context) []func() resource.Resource
 		NewCredentialSpecResource,
 		NewEntityResource,
 		NewGroupResource,
+		NewIdentityConfigResource,
 		NewNamespaceResource,
 		NewPolicyResource,
 		NewProviderMountResource,

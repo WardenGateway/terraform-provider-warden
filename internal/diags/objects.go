@@ -24,6 +24,15 @@ type Object struct {
 	ImportID string
 }
 
+// subject is the object as a sentence starts with it: "Role deployer", or
+// the kind alone for a namespace's one object, which has no name.
+func (o Object) subject() string {
+	if o.Name == "" {
+		return capitalize(o.Kind)
+	}
+	return capitalize(o.Kind) + " " + o.Name
+}
+
 func (o Object) where() string {
 	if o.Namespace == "" {
 		return "in the provider's namespace"
@@ -53,10 +62,10 @@ func InNamespaceBeingDeleted(out *diag.Diagnostics, o Object, namespace string) 
 		where += ", inside namespace " + namespace
 	}
 	out.AddWarning("Namespace "+namespace+" is being deleted",
-		fmt.Sprintf("%s %s is %s, which Warden is deleting with everything in it. Terraform removes the %s from "+
+		fmt.Sprintf("%s is %s, which Warden is deleting with everything in it. Terraform removes the %s from "+
 			"the state, so the plan creates it again. A deletion that lasts has stopped: deleting namespace %s again "+
 			"starts it, as the destroy of the warden_namespace that manages it does.",
-			capitalize(o.Kind), o.Name, where, o.Kind, namespace))
+			o.subject(), where, o.Kind, namespace))
 }
 
 // Changed reports a write Warden refused because the object changed after
