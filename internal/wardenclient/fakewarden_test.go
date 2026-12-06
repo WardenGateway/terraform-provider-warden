@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,15 +17,20 @@ import (
 
 // fakeWarden answers Connect's requests as Warden does, and checks every
 // request that presents a ticket as Warden does: the ticket, then its proof,
-// with api/dpop's Verify. A refused proof fails the test.
+// with api/dpop's Verify. A refused proof fails the test. A request that
+// presents a bearer must present one the fake was told to accept, and never
+// a ticket beside it.
 type fakeWarden struct {
 	t   *testing.T
 	srv *httptest.Server
 
 	mu       sync.Mutex
 	ticket   string
-	jkt      string // the key the ticket is bound to; "" for a bearer ticket
+	jkt      string          // the key the ticket is bound to; "" for a bearer ticket
+	bearers  map[string]bool // the JWTs accepted
 	answers  map[string]answer
+	scripts  map[string]func(n int) answer // a path's answer to its nth request, from 1
+	counts   map[string]int
 	requests []seenRequest
 	hang     chan struct{} // when set, requests wait for it to close
 }
@@ -36,9 +42,11 @@ type answer struct {
 	header http.Header
 }
 
-// seenRequest is a request the fake received, past its checks.
+// seenRequest is a request the fake received, past its checks. bearer is
+// the JWT it presented, and authNamespace its X-Warden-Auth-Namespace.
 type seenRequest struct {
 	method, path, namespace, role string
+	bearer, authNamespace         string
 }
 
 const (
@@ -49,7 +57,13 @@ const (
 
 func newFakeWarden(t *testing.T) *fakeWarden {
 	t.Helper()
-	f := &fakeWarden{t: t, answers: map[string]answer{}}
+	f := &fakeWarden{
+		t:       t,
+		bearers: map[string]bool{},
+		answers: map[string]answer{},
+		scripts: map[string]func(int) answer{},
+		counts:  map[string]int{},
+	}
 	f.answer(healthPath, http.StatusOK, health("0.23.0"))
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
@@ -66,6 +80,23 @@ func (f *fakeWarden) bindTicket(ticket string, k *dpop.Key) {
 	if k != nil {
 		f.jkt = k.Thumbprint()
 	}
+}
+
+// acceptBearer makes the fake accept each JWT as a bearer.
+func (f *fakeWarden) acceptBearer(tokens ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, tok := range tokens {
+		f.bearers[tok] = true
+	}
+}
+
+// script makes path answer its nth request, from 1, with answer(n). It wins
+// over answer.
+func (f *fakeWarden) script(path string, answer func(n int) answer) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.scripts[path] = answer
 }
 
 // answer sets what path answers.
@@ -117,6 +148,23 @@ func (f *fakeWarden) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	bearer, hasBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if hasBearer {
+		if r.Header.Get(api.TokenHeaderName) != "" {
+			f.t.Errorf("%s %s presents a ticket and a bearer", r.Method, r.URL.Path)
+		}
+		f.mu.Lock()
+		known := f.bearers[bearer]
+		f.mu.Unlock()
+		if !known {
+			f.t.Errorf("%s %s presents an unknown bearer", r.Method, r.URL.Path)
+			writeJSON(w, http.StatusUnauthorized, errorsBody("authentication failed"), nil)
+			return
+		}
+	} else if r.Header.Get("Authorization") != "" {
+		f.t.Errorf("%s %s: Authorization is not a bearer", r.Method, r.URL.Path)
+	}
+
 	if got := r.Header.Get(api.TokenHeaderName); got != "" {
 		if got != ticket {
 			f.t.Errorf("%s %s presents an unknown ticket", r.Method, r.URL.Path)
@@ -135,13 +183,23 @@ func (f *fakeWarden) serve(w http.ResponseWriter, r *http.Request) {
 
 	f.mu.Lock()
 	f.requests = append(f.requests, seenRequest{
-		method:    r.Method,
-		path:      r.URL.Path,
-		namespace: r.Header.Get(api.NamespaceHeaderName),
-		role:      r.Header.Get(api.RoleHeaderName),
+		method:        r.Method,
+		path:          r.URL.Path,
+		namespace:     r.Header.Get(api.NamespaceHeaderName),
+		role:          r.Header.Get(api.RoleHeaderName),
+		bearer:        bearer,
+		authNamespace: r.Header.Get(api.AuthNamespaceHeaderName),
 	})
+	f.counts[r.URL.Path]++
+	n := f.counts[r.URL.Path]
 	a, ok := f.answers[r.URL.Path]
+	script := f.scripts[r.URL.Path]
 	f.mu.Unlock()
+	if script != nil {
+		// Outside the lock: a script may change the world the next attempt
+		// sees, a token file among it.
+		a, ok = script(n), true
+	}
 
 	if !ok {
 		writeJSON(w, http.StatusNotFound, errorsBody("unsupported path"), nil)

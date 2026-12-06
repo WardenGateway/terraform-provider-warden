@@ -6,7 +6,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/WardenGateway/terraform-provider-warden/internal/wardenclient"
 	"github.com/hashicorp/terraform-plugin-log/tflogtest"
 	"github.com/stephnangue/warden/api"
 )
@@ -71,6 +73,61 @@ func TestLogging_NeverLogsCredentials(t *testing.T) {
 	for _, canary := range canaries {
 		if strings.Contains(logs, canary) {
 			t.Errorf("the log holds %s:\n%s", canary, logs)
+		}
+	}
+}
+
+// The jwt sign-in's own log lines and its requests, at TRACE, through a
+// token that is replaced and a replacement that can't be read: the token's
+// source and its auth namespace are logged, and no part of a token.
+func TestLogging_JWTSignIn(t *testing.T) {
+	cleanEnv(t)
+	clock := newTestClock()
+	first := newJWT(t, "FIRST-CANARY", clock.Now().Add(2*time.Minute))
+	second := newJWT(t, "SECOND-CANARY", clock.Now().Add(time.Hour))
+	path := tokenFile(t, first)
+	f := jwtWarden(t, "team-a", first, second)
+	f.answer(readPathJWT, http.StatusOK, map[string]any{"data": map[string]any{}})
+
+	var out bytes.Buffer
+	ctx := tflogtest.RootLogger(t.Context(), &out)
+	ns := "team-a"
+	signIn := wardenclient.NewJWTSignIn(wardenclient.JWTConfig{TokenFile: path}, wardenclient.WithClock(clock.Now))
+	b, err := wardenclient.New(wardenclient.Settings{Address: f.URL(), Namespace: &ns}, signIn)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if _, _, err := wardenclient.Connect(ctx, b, signIn, pipelineRole); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	const notAJWT = "NOT-A-JWT-CANARY"
+	for _, tok := range []string{second, notAJWT} {
+		writeToken(t, path, tok)
+		clock.Advance(time.Second)
+		resp, err := b.Client.RawRequestWithContext(ctx, b.Client.NewRequest(http.MethodGet, readPathJWT))
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		_ = resp.Body.Close()
+	}
+
+	logs := out.String()
+	for _, want := range []string{
+		`"auth_namespace":"team-a"`, `"source":"` + path + `"`, `"Signing in with a JWT"`,
+		`"Read a newer JWT"`, `"No newer JWT was read; the current one is used while it is valid"`,
+	} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("the log lacks %s:\n%s", want, logs)
+		}
+	}
+	secrets := []string{notAJWT}
+	for _, tok := range []string{first, second} {
+		parts := strings.Split(tok, ".")
+		secrets = append(secrets, tok, parts[1], parts[2])
+	}
+	for _, secret := range secrets {
+		if strings.Contains(logs, secret) {
+			t.Errorf("the log holds a part of a token, %q:\n%s", secret, logs)
 		}
 	}
 }

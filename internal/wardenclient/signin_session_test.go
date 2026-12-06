@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -178,7 +179,7 @@ func TestSession_Attached(t *testing.T) {
 	}
 	gotCred := *cred
 	gotCred.ExpiresAt = want.ExpiresAt
-	if gotCred != want {
+	if !reflect.DeepEqual(gotCred, want) {
 		t.Errorf("Credential = %+v, want %+v", gotCred, want)
 	}
 
@@ -363,32 +364,4 @@ func TestResolveRole(t *testing.T) {
 			t.Errorf("err = %v, want a *NoRoleError for jwt", err)
 		}
 	})
-}
-
-func TestIgnoredVariables(t *testing.T) {
-	cleanEnv(t)
-	if w := wardenclient.IgnoredVariables(); len(w) != 0 {
-		t.Fatalf("with nothing set: %+v", w)
-	}
-
-	t.Setenv(api.EnvWardenToken, "x")
-	t.Setenv(api.EnvWardenClientKey, "/run/secrets/tls.key")
-	t.Setenv(api.EnvWardenAuthNamespace, "parent")
-	var got []string
-	for _, w := range wardenclient.IgnoredVariables() {
-		got = append(got, w.Summary)
-	}
-	want := []string{
-		"WARDEN_TOKEN is set and not used",
-		"WARDEN_CLIENT_CERT is set and not used",
-		"WARDEN_AUTH_NAMESPACE is set and not used",
-	}
-	if len(got) != len(want) {
-		t.Fatalf("warnings = %q, want %q", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("warning %d = %q, want %q", i, got[i], want[i])
-		}
-	}
 }

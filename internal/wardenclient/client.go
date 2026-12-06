@@ -132,8 +132,8 @@ func (e *SignInTLSError) Unwrap() error { return e.Err }
 
 // New builds the provider's base client. It reads how to reach Warden from
 // the environment and never a credential: WARDEN_TOKEN, WARDEN_CLIENT_CERT,
-// WARDEN_CLIENT_KEY and WARDEN_AUTH_NAMESPACE can't reach a request, and a
-// broken one can't stop the provider.
+// WARDEN_CLIENT_KEY and WARDEN_AUTH_NAMESPACE can't reach a request through
+// it, and a broken one can't stop the provider. Only a sign-in reads them.
 //
 // The order matters. ReadConnectionEnvironment overwrites fields and needs
 // the transport unwrapped, and the sign-in's TLS step needs the transport
@@ -157,17 +157,22 @@ func New(s Settings, signIn SignIn, opts ...Option) (*Base, error) {
 	if err := cfg.ReadConnectionEnvironment(); err != nil {
 		return nil, &EnvironmentError{Err: err}
 	}
+	// What the warnings call the credential each request carries.
+	credential := "the session's ticket"
+	if signIn.Method() == "jwt" {
+		credential = "the JWT"
+	}
 	var warnings []Warning
 	if cfg.SRVLookup {
 		warnings = append(warnings, Warning{
 			Summary: api.EnvWardenSRVLookup + " is set and not used",
 			Detail: "The provider sends requests to the address it is given. With SRV lookup, DNS " +
-				"would choose the host that receives the session's ticket, and TLS would check " +
+				"would choose the host that receives " + credential + ", and TLS would check " +
 				"the name DNS chose.",
 		})
 	}
 	// With SRV lookup the request goes to the host DNS returns while the Host
-	// header keeps the address, so DNS would decide who gets the ticket.
+	// header keeps the address, so DNS would decide who gets the credential.
 	cfg.SRVLookup = false
 
 	// 3. The sign-in's turn at TLS.
@@ -197,10 +202,14 @@ func New(s Settings, signIn SignIn, opts ...Option) (*Base, error) {
 		})
 	}
 	if u.Scheme == "http" && !isLoopback(u.Hostname()) {
-		warnings = append(warnings, Warning{
-			Summary: "The connection to Warden is not encrypted",
-			Detail:  "The session's ticket travels unencrypted to " + u.Redacted() + ". Use an https address.",
-		})
+		detail := "The session's ticket travels unencrypted to " + u.Redacted() + ". Use an https address."
+		if signIn.Method() == "jwt" {
+			// A bearer token: unlike a key-bound ticket, it works for whoever
+			// reads it.
+			detail = "The JWT travels unencrypted to " + u.Redacted() + ". Whoever reads it can use it " +
+				"until it expires. Use an https address."
+		}
+		warnings = append(warnings, Warning{Summary: "The connection to Warden is not encrypted", Detail: detail})
 	}
 
 	// 5. More idle connections, on the transport NewConfig built.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -19,8 +18,7 @@ import (
 // plain warden login always issues a new ticket. A higher floor would loop.
 const ExpiryFloor = 5 * time.Minute
 
-// SessionSignIn signs in with the session warden login saved. It is the only
-// sign-in today.
+// SessionSignIn signs in with the session warden login saved.
 type SessionSignIn struct {
 	store func() (*session.Store, error)
 }
@@ -116,29 +114,6 @@ func (s *SessionSignIn) Attach(ctx context.Context, c *api.Client, addr, namespa
 		KeyBound:    found.Bound(),
 		Mount:       found.Mount,
 	}, nil
-}
-
-// IgnoredVariables warns about each credential variable that is set: the
-// session sign-in ignores them, and says so, so that nobody is surprised
-// when a later version reads them only on request.
-func IgnoredVariables() []Warning {
-	var warnings []Warning
-	ignored := func(name string) {
-		warnings = append(warnings, Warning{
-			Summary: name + " is set and not used",
-			Detail:  "This provider signs in with the warden login session only. " + name + " is ignored.",
-		})
-	}
-	if os.Getenv(api.EnvWardenToken) != "" {
-		ignored(api.EnvWardenToken)
-	}
-	if os.Getenv(api.EnvWardenClientCert) != "" || os.Getenv(api.EnvWardenClientKey) != "" {
-		ignored(api.EnvWardenClientCert)
-	}
-	if os.Getenv(api.EnvWardenAuthNamespace) != "" {
-		ignored(api.EnvWardenAuthNamespace)
-	}
-	return warnings
 }
 
 // SessionInfo is what a message about a session needs.
