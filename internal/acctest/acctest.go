@@ -148,6 +148,16 @@ func SkipUnlessAcc(t *testing.T) {
 	}
 }
 
+// Env is the variables' values now, for a test that changes them between two
+// steps and sets them back.
+func Env(names ...string) map[string]string {
+	env := make(map[string]string, len(names))
+	for _, name := range names {
+		env[name] = os.Getenv(name)
+	}
+	return env
+}
+
 // PreCheckAddress fails the test when WARDEN_ADDR is unset. It is for the
 // tests that point the provider at a session directory of their own.
 func PreCheckAddress(t *testing.T) {

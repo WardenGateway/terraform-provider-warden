@@ -1,0 +1,93 @@
+---
+page_title: "Sign in from a pipeline"
+description: |-
+  Sign Terraform in to Warden with a pipeline's JWT: GitHub Actions, Forgejo Actions, GitLab CI, Kubernetes, HCP Terraform and others.
+---
+
+# Sign in from a pipeline
+
+A pipeline has nobody to run `warden login`. It has a JWT from its platform, which says which job it is. With `jwt` in the provider block, the provider presents that JWT on every request, and Warden checks it each time. No secret is stored in the pipeline.
+
+## GitHub Actions
+
+One configuration does both: it tells Warden who the pipeline is, and it is what the pipeline applies.
+
+{{ tffile "examples/sign-in/github-actions/main.tf" }}
+
+{{ codefile "yaml" "examples/sign-in/github-actions/workflow.yml" }}
+
+1. **A person runs the first apply**, signed in with `warden login`. Warden admits no pipeline until the mount, the entity and the group exist.
+2. **The pipeline runs the next ones**, from the same state: keep it in a remote backend. The provider requests the job's ID token, which lives for about 5 minutes, and requests a new one before it expires.
+
+The entity's alias must be the token's subject, exactly. A repository created, renamed or transferred after July 15, 2026 has numeric IDs in it, as above. An older one has none, unless it opted in: `repo:acme/infra:environment:production`. The command in the configuration prints the right prefix for yours.
+
+~> **Whoever can run a job in that environment controls `team-a` in Warden.** Protect the environment in GitHub: required reviewers, and the branches that may deploy to it. The pipeline's role has no credential spec, so it can't call an upstream itself. But the pipeline writes roles and groups, so it can grant itself a role that can.
+
+To give the pipeline less, narrow its policy, and move what admits it (the mount, the entity, the role, its policy and the group) to a configuration that only people apply. A pipeline that can write groups can grant itself any role.
+
+When a parent namespace admits the pipeline, name it with `auth_namespace`: `auth_namespace = "/"` for the root. Without it, the provider's own `namespace` checks the JWT.
+
+## Other platforms: what changes
+
+The sections below show the provider block, and what changes in Warden: the mount and the entity's alias. Leave `max_age` out of the mount there. It suits GitHub's short tokens only: elsewhere one token serves a long run, and Warden would refuse it once it is older than `max_age`.
+
+## Forgejo Actions
+
+The GitHub configuration and workflow work on Forgejo, with these differences:
+
+- The workflow or the job sets `enable-openid-connect: true`, in place of `permissions`.
+- The mount's `bound_issuer` is `https://forgejo.example.com/api/actions`, and its `jwks_url` is `https://forgejo.example.com/api/actions/.well-known/keys`.
+- The token names the branch, not an environment. Since Forgejo 16, its subject also holds numeric IDs, for a repository that enabled Actions after the upgrade: the entity's alias is then `repo:acme-1/infra-1:ref:refs/heads/main`.
+- Forgejo must be served over https.
+
+## GitLab CI
+
+{{ tffile "examples/sign-in/gitlab/provider.tf" }}
+
+{{ codefile "yaml" "examples/sign-in/gitlab/.gitlab-ci.yml" }}
+
+The token lives as long as the job's timeout, so it outlasts the run.
+
+In Warden, the mount's `bound_issuer` is `https://gitlab.com`, or your instance's URL, and its `jwks_url` is that URL followed by `/oauth/discovery/keys`. Its `bound_claims` name the project: `jsonencode({ project_path = "acme/infra" })`. The entity's alias is `project_path:acme/infra:ref_type:branch:ref:main`.
+
+## Kubernetes
+
+For a tool that runs Terraform in the cluster, such as Atlantis or tofu-controller. The pod mounts a service account token made for Warden. That token names the pod's service account, so everything the tool runs has the same access.
+
+On a GitHub or GitLab runner hosted in Kubernetes, use the platform's token instead: it names the job.
+
+{{ tffile "examples/sign-in/kubernetes/provider.tf" }}
+
+{{ codefile "yaml" "examples/sign-in/kubernetes/pod.yml" }}
+
+In Warden, the mount is a [`warden_auth_kubernetes`](../resources/auth_kubernetes.md). The entity's alias is `system:serviceaccount:ci:terraform`.
+
+A SPIFFE workload does the same with a JWT-SVID: a helper, such as SPIFFE Helper, writes it to the file that `token_file` names. The mount is a [`warden_auth_spiffe`](../resources/auth_spiffe.md), and the alias is the SPIFFE ID.
+
+## HCP Terraform
+
+{{ tffile "examples/sign-in/hcp-terraform/provider.tf" }}
+
+The token lives as long as the plan or the apply may last.
+
+In Warden, the mount's `bound_issuer` is `https://app.terraform.io`, and its `jwks_url` is `https://app.terraform.io/.well-known/jwks`. Its `bound_claims` name the workspace: `jsonencode({ terraform_organization_name = "acme", terraform_workspace_name = "production" })`. A run's subject ends with its phase, so the entity claims two aliases: `organization:acme:project:infra:workspace:production:run_phase:plan`, and the same with `apply`.
+
+## Any other platform
+
+The provider works with any platform that gives a job a JWT. Put it in `WARDEN_TOKEN` with `jwt = {}`, name its variable with `token_env`, or name its file with `token_file`.
+
+| Platform | How |
+|---|---|
+| CircleCI | `export WARDEN_TOKEN=$(circleci run oidc get --v3 --aud warden)` in the step that runs Terraform, and `jwt = {}` |
+| Bitbucket Pipelines | `oidc` with `audiences: [warden]` on the step, and `jwt = { token_env = "BITBUCKET_STEP_OIDC_TOKEN" }` |
+| Buildkite | `export WARDEN_TOKEN=$(buildkite-agent oidc request-token --audience warden --lifetime 3600)` in the step that runs Terraform, and `jwt = {}` |
+
+A token in a variable is not renewed during the run: it must live longer than the run. When a step writes the token to a file instead, keep the file out of the workspace and the artifacts, and readable by its owner only.
+
+## What to know
+
+- **A JWT proves no key.** Whoever holds it can use it until it expires. A role with `key_proof_only` can't be used from a pipeline.
+- **A `jwt` that fails is an error.** The provider never uses a `warden login` session in its place.
+- **Use a role of the pipeline's own.** Warden's built-in `warden-*` roles are for people, and an upgrade can change what they allow.
+- **A pipeline accepts no sponsorship.** An entity that a pipeline creates stays pending until a member of its sponsor group accepts it.
+- **A pipeline can cut its own access.** When its configuration changes what admits it, the change applies to its next request. A person repairs it from their own session.
