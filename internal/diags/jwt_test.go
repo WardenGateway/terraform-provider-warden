@@ -20,6 +20,7 @@ var (
 	tokenFile    = wardenclient.TokenSource{Kind: wardenclient.TokenFile, Name: "/run/ci/warden-token", Attr: "jwt.token_file"}
 	tokenEnv     = wardenclient.TokenSource{Kind: wardenclient.TokenVariable, Name: "TFC_WORKLOAD_IDENTITY_TOKEN", Attr: "jwt.token_env"}
 	wardenToken  = wardenclient.TokenSource{Kind: wardenclient.TokenVariable, Name: "WARDEN_TOKEN"}
+	actions      = wardenclient.TokenSource{Kind: wardenclient.TokenActions, Name: "runner.example.com"}
 	notAssumable = `role "infra-pipeline" is not assumable through auth/github/: no group grants it to this caller`
 )
 
@@ -97,9 +98,85 @@ func TestDescribeJWT(t *testing.T) {
 		{
 			name:    "jwt = {} with WARDEN_TOKEN unset",
 			err:     &wardenclient.JWTError{Kind: wardenclient.JWTVariableUnset, Source: wardenToken},
-			summary: "No JWT in WARDEN_TOKEN",
-			detail: "jwt = {} takes the JWT from WARDEN_TOKEN, and the variable is unset or empty. Set it in the step " +
-				"that runs Terraform, or name a file with jwt.token_file.",
+			summary: "No JWT in the environment",
+			detail: "jwt = {} takes the JWT from the environment, and neither variable is set: WARDEN_TOKEN, which holds " +
+				"a token, or WARDEN_ACTIONS_ID_TOKEN_AUDIENCE, which makes the provider request the job's ID token in " +
+				"GitHub or Forgejo Actions. Set one in the step that runs Terraform, or name a file with jwt.token_file.",
+		},
+		{
+			name:    "two sources in the environment",
+			err:     &wardenclient.JWTError{Kind: wardenclient.JWTTwoSources, Source: wardenToken},
+			summary: "Two sources for the JWT",
+			detail: "jwt = {} takes the JWT from the environment, and two variables name one: WARDEN_TOKEN holds a token, " +
+				"and WARDEN_ACTIONS_ID_TOKEN_AUDIENCE makes the provider request one from the Actions runner. The " +
+				"provider does not choose between them. Unset one for the step that runs Terraform.",
+		},
+		{
+			name:    "two sources, one in the configuration",
+			err:     &wardenclient.JWTError{Kind: wardenclient.JWTTwoSources, Source: tokenFile},
+			summary: "Two sources for the JWT",
+			detail: "jwt.token_file names /run/ci/warden-token, and WARDEN_ACTIONS_ID_TOKEN_AUDIENCE makes the provider " +
+				"request the JWT from the Actions runner. The provider does not choose between them. Unset the variable " +
+				"for the step that runs Terraform, or write jwt = {}.",
+		},
+		{
+			name: "a job that can't request a token",
+			err: &wardenclient.JWTError{Kind: wardenclient.JWTActionsUnset, Source: wardenclient.TokenSource{Kind: wardenclient.TokenActions},
+				Variable: "ACTIONS_ID_TOKEN_REQUEST_URL"},
+			summary: "This job can't request an ID token",
+			detail: "WARDEN_ACTIONS_ID_TOKEN_AUDIENCE is set, and ACTIONS_ID_TOKEN_REQUEST_URL is unset. The runner sets it " +
+				"only in a job that may request the token. In GitHub Actions, the job needs:\n\n    permissions:\n" +
+				"      id-token: write\n\nIn Forgejo Actions:\n\n    enable-openid-connect: true\n\nOutside such a job, unset WARDEN_ACTIONS_ID_TOKEN_AUDIENCE.",
+		},
+		{
+			name:    "the runner's address is not https",
+			err:     &wardenclient.JWTError{Kind: wardenclient.JWTActionsAddress, Source: wardenclient.TokenSource{Kind: wardenclient.TokenActions}},
+			summary: "The runner's token address can't be used",
+			detail: "ACTIONS_ID_TOKEN_REQUEST_URL is not an https URL. The provider sends the job's request token over " +
+				"https only.",
+		},
+		{
+			name:    "the runner refused",
+			err:     &wardenclient.JWTError{Kind: wardenclient.JWTActionsFailed, Source: actions, Status: 401, Attempts: 1},
+			summary: "The runner gave no ID token",
+			detail: "The token service at runner.example.com answered 401. Check that the job may request the token: " +
+				"in GitHub Actions, permissions: id-token: write; in Forgejo Actions, enable-openid-connect: true.",
+		},
+		{
+			name:    "the runner refused the audience",
+			err:     &wardenclient.JWTError{Kind: wardenclient.JWTActionsFailed, Source: actions, Status: 400, Attempts: 1},
+			summary: "The runner gave no ID token",
+			detail: "The token service at runner.example.com answered 400. Check the value of " +
+				"WARDEN_ACTIONS_ID_TOKEN_AUDIENCE, and that nothing in between, such as a proxy, answers for it.",
+		},
+		{
+			name:    "the runner is failing",
+			err:     &wardenclient.JWTError{Kind: wardenclient.JWTActionsFailed, Source: actions, Status: 503, Attempts: 3},
+			summary: "The runner gave no ID token",
+			detail: "The token service at runner.example.com answered 503, 3 times. Run the job again. If it lasts, check " +
+				"that the runner can reach runner.example.com.",
+		},
+		{
+			name: "the runner did not answer",
+			err: &wardenclient.JWTError{Kind: wardenclient.JWTActionsFailed, Source: actions, Attempts: 3,
+				Err: errors.New("no answer in 5 seconds")},
+			summary: "The runner gave no ID token",
+			detail: "The request to the token service at runner.example.com failed, 3 times: no answer in 5 seconds. Run the " +
+				"job again. If it lasts, check that the runner can reach runner.example.com.",
+		},
+		{
+			name:    "the runner's answer holds no JWT",
+			err:     &wardenclient.JWTError{Kind: wardenclient.JWTMalformed, Source: actions, Reason: "its answer has no value"},
+			summary: "The runner gave no ID token",
+			detail: "The token service at runner.example.com answered 200 with no JWT in it. Something in between, such as a " +
+				"proxy, may have answered for it.",
+		},
+		{
+			name:    "the runner's token has expired: this clock is ahead",
+			err:     &wardenclient.JWTError{Kind: wardenclient.JWTExpired, Source: actions, ExpiresAt: jwtExp, Now: now},
+			summary: "The JWT has expired",
+			detail: "The token service at runner.example.com gave a JWT that expired at 10:42 (17m ago). A new token is valid " +
+				"when it is given, so check this machine's clock: it reads 10:59.",
 		},
 		{
 			name:    "token_env names an unset variable",
@@ -334,7 +411,9 @@ func TestDescribeJWT(t *testing.T) {
 			summary: "The JWT expired during this run",
 			detail: "Updating warden_role.deploy: the request was not sent. The JWT in /run/ci/warden-token expired at " +
 				"10:42, and the file holds no newer one. What was written before is in the state: get a new token and " +
-				"apply again. For a run that outlasts its token, keep the file fresh.",
+				"apply again. For a run that outlasts its token, keep the file fresh. " +
+				"In GitHub or Forgejo Actions, the provider can request the tokens itself: write jwt = {} and set " +
+				"WARDEN_ACTIONS_ID_TOKEN_AUDIENCE in the workflow, in place of the token.",
 		},
 		{
 			name: "expired, and the file is empty now", c: jwtRuntime(), action: updating,
@@ -343,7 +422,9 @@ func TestDescribeJWT(t *testing.T) {
 			summary: "The JWT expired during this run",
 			detail: "Updating warden_role.deploy: the request was not sent. The JWT in /run/ci/warden-token expired at " +
 				"10:42, and no newer one could be read: /run/ci/warden-token holds no JWT. What was written before is in " +
-				"the state: get a new token and apply again. For a run that outlasts its token, keep the file fresh.",
+				"the state: get a new token and apply again. For a run that outlasts its token, keep the file fresh. " +
+				"In GitHub or Forgejo Actions, the provider can request the tokens itself: write jwt = {} and set " +
+				"WARDEN_ACTIONS_ID_TOKEN_AUDIENCE in the workflow, in place of the token.",
 		},
 		{
 			name: "expired, from a variable", c: jwtRuntime(), action: updating,
@@ -352,7 +433,18 @@ func TestDescribeJWT(t *testing.T) {
 			summary: "The JWT expired during this run",
 			detail: "Updating warden_role.deploy: the request was not sent. The JWT in WARDEN_TOKEN expired at 10:42, and " +
 				"a token from the environment can't be replaced during a run. What was written before is in the state: " +
-				"get a new token and apply again. Use a token that outlasts the run.",
+				"get a new token and apply again. Use a token that outlasts the run. " +
+				"In GitHub or Forgejo Actions, the provider can request the tokens itself: write jwt = {} and set " +
+				"WARDEN_ACTIONS_ID_TOKEN_AUDIENCE in the workflow, in place of the token.",
+		},
+		{
+			name: "expired, and the runner gave no new one", c: jwtRuntime(), action: updating,
+			err: &api.ProofError{Err: &wardenclient.JWTError{Kind: wardenclient.JWTExpiredDuringRun, Source: actions, ExpiresAt: jwtExp,
+				Now: now, Err: &wardenclient.JWTError{Kind: wardenclient.JWTActionsFailed, Source: actions, Status: 503, Attempts: 3}}},
+			summary: "The JWT expired during this run",
+			detail: "Updating warden_role.deploy: the request was not sent. The job's ID token expired at 10:42, and no new " +
+				"one was given: the token service at runner.example.com answered 503, 3 times. What was written before is " +
+				"in the state: run the job again.",
 		},
 		{
 			name: "a redirect", c: jwtRuntime(), action: updating,

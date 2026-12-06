@@ -22,20 +22,37 @@ const (
 	TokenFile TokenSourceKind = iota + 1
 	// TokenVariable is an environment variable, read once.
 	TokenVariable
+	// TokenActions is the token service of the Actions runner, asked again
+	// before the token expires.
+	TokenActions
 )
 
 // TokenSource says where a JWT is, for a message: never the token itself.
 type TokenSource struct {
 	Kind TokenSourceKind
-	// Name is the file's path or the variable's name.
+	// Name is the file's path, the variable's name or the token service's
+	// host ("" when the runner gave no usable address).
 	Name string
 	// Attr is the provider block's attribute that named the source:
-	// "jwt.token_file" or "jwt.token_env". It is "" when jwt = {} took the
-	// token from WARDEN_TOKEN.
+	// "jwt.token_file" or "jwt.token_env". It is "" for jwt = {}, which
+	// takes the token from WARDEN_TOKEN or the Actions runner.
 	Attr string
 }
 
-func (s TokenSource) String() string { return s.Name }
+func (s TokenSource) String() string {
+	if s.Kind == TokenActions {
+		return strings.TrimSpace("the token service at " + s.Name)
+	}
+	return s.Name
+}
+
+// holds places a JWT: "in /run/ci/token", "from the token service at …".
+func (s TokenSource) holds() string {
+	if s.Kind == TokenActions {
+		return "from " + s.String()
+	}
+	return "in " + s.String()
+}
 
 // tokenSource reads a JWT, and says when to read it again.
 type tokenSource interface {
@@ -164,8 +181,20 @@ const (
 	JWTFileUnreadable JWTErrorKind = iota + 1
 	// JWTFileEmpty: the file holds nothing but white space.
 	JWTFileEmpty
-	// JWTVariableUnset: the variable is unset or empty.
+	// JWTVariableUnset: the variable is unset or empty. For jwt = {},
+	// EnvActionsAudience is too.
 	JWTVariableUnset
+	// JWTTwoSources: EnvActionsAudience is set, and Source names another
+	// place to take the JWT from.
+	JWTTwoSources
+	// JWTActionsUnset: EnvActionsAudience is set, and the runner's Variable
+	// is not.
+	JWTActionsUnset
+	// JWTActionsAddress: EnvActionsRequestURL is not an https URL.
+	JWTActionsAddress
+	// JWTActionsFailed: the token service gave no token. Status is its
+	// answer, or 0 with Err when there was none.
+	JWTActionsFailed
 	// JWTMalformed: the value is not a JWT. Reason says why.
 	JWTMalformed
 	// JWTExpired: the token had expired when it was read.
@@ -183,12 +212,18 @@ type JWTError struct {
 	Source TokenSource
 	// Reason says what is wrong, for JWTMalformed.
 	Reason string
+	// Variable is the runner's variable, for JWTActionsUnset.
+	Variable string
+	// Status and Attempts are the token service's last answer and how many
+	// times it was asked, for JWTActionsFailed.
+	Status   int
+	Attempts int
 	// ExpiresAt is the token's exp, for JWTExpired and JWTExpiredDuringRun.
 	ExpiresAt time.Time
 	// Now is this machine's clock when it judged the token expired: a clock
 	// that runs ahead shows in the message.
 	Now time.Time
-	// Err is the OS's error, or the source's last error.
+	// Err is the OS's error, the network's, or the source's last error.
 	Err error
 }
 
@@ -201,16 +236,29 @@ func (e *JWTError) Error() string {
 		msg = fmt.Sprintf("%s holds no JWT", e.Source)
 	case JWTVariableUnset:
 		msg = fmt.Sprintf("%s is unset or empty", e.Source)
+	case JWTTwoSources:
+		msg = fmt.Sprintf("%s and %s both say where the JWT comes from", e.Source, EnvActionsAudience)
+	case JWTActionsUnset:
+		msg = fmt.Sprintf("%s is set and %s is not", EnvActionsAudience, e.Variable)
+	case JWTActionsAddress:
+		msg = EnvActionsRequestURL + " is not an https URL"
+	case JWTActionsFailed:
+		msg = fmt.Sprintf("%s gave no token", e.Source)
+		if e.Status != 0 {
+			msg = fmt.Sprintf("%s answered %d", e.Source, e.Status)
+		}
 	case JWTMalformed:
 		msg = "not a JWT: " + e.Reason
-		if e.Source.Name != "" {
+		if e.Source.Kind == TokenActions {
+			msg = fmt.Sprintf("%s gave no JWT: %s", e.Source, e.Reason)
+		} else if e.Source.Name != "" {
 			msg = fmt.Sprintf("%s does not hold a JWT: %s", e.Source, e.Reason)
 		}
 	case JWTExpired:
-		msg = fmt.Sprintf("the JWT in %s expired at %s", e.Source, e.ExpiresAt.Format(time.RFC3339))
+		msg = fmt.Sprintf("the JWT %s expired at %s", e.Source.holds(), e.ExpiresAt.Format(time.RFC3339))
 	case JWTExpiredDuringRun:
-		msg = fmt.Sprintf("the JWT in %s expired at %s during the run, and no newer one was read",
-			e.Source, e.ExpiresAt.Format(time.RFC3339))
+		msg = fmt.Sprintf("the JWT %s expired at %s during the run, and no newer one was read",
+			e.Source.holds(), e.ExpiresAt.Format(time.RFC3339))
 	default:
 		msg = "the JWT can't be used"
 	}

@@ -491,7 +491,8 @@ func TestJWTSignIn_ExpiresSoon(t *testing.T) {
 			t.Fatalf("Connect: %v", err)
 		}
 		if len(warnings) != 1 || warnings[0].Summary != "The JWT expires soon" ||
-			!strings.Contains(warnings[0].Detail, "The JWT in WARDEN_TOKEN expires in 3m10s, at ") {
+			!strings.Contains(warnings[0].Detail, "The JWT in WARDEN_TOKEN expires in 3m10s, at ") ||
+			!strings.HasSuffix(warnings[0].Detail, wardenclient.AdviceActions) {
 			t.Errorf("warnings = %+v", warnings)
 		}
 	})
@@ -680,6 +681,17 @@ func TestIgnoredVariables(t *testing.T) {
 				api.EnvWardenClientCert:    "WARDEN_CLIENT_CERT and WARDEN_CLIENT_KEY are ignored.",
 				api.EnvWardenAuthNamespace: "the warden login session, which names its own namespace.",
 			},
+		},
+		{
+			name:   "session, in a job that forgot jwt = {}",
+			signIn: session,
+			env:    map[string]string{wardenclient.EnvActionsAudience: "warden"},
+			want:   map[string]string{wardenclient.EnvActionsAudience: "To sign in with the job's ID token, add jwt = {} to the provider block."},
+		},
+		{
+			name:   "jwt = {} reads the audience",
+			signIn: jwtEnv,
+			env:    map[string]string{wardenclient.EnvActionsAudience: "warden"},
 		},
 		{
 			name:   "jwt = {} reads WARDEN_TOKEN and WARDEN_AUTH_NAMESPACE",

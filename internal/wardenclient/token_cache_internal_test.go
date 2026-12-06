@@ -47,6 +47,8 @@ type fakeSource struct {
 	reads atomic.Int32
 	// ctxErr records the context's error at the last read.
 	ctxErr error
+	// slow, when set, runs during each read: a source that takes its time.
+	slow func()
 }
 
 func (s *fakeSource) source() TokenSource {
@@ -60,6 +62,9 @@ func (s *fakeSource) read(ctx context.Context) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ctxErr = ctx.Err()
+	if s.slow != nil {
+		s.slow()
+	}
 	if s.err != nil {
 		return "", &JWTError{Kind: JWTFileUnreadable, Source: s.source(), Err: s.err}
 	}
@@ -329,6 +334,32 @@ func TestTokenCache_FailedRenewalRetriedAfterItsWait(t *testing.T) {
 	clock.Advance(time.Second)
 	if got := mustCurrent(t, c); got != second {
 		t.Errorf("not asked again 5 seconds after the failure")
+	}
+}
+
+// A renewal may take 17 seconds to fail. The requests that waited for it
+// don't each start another, and a copy that expired meanwhile is not sent.
+func TestTokenCache_SlowFailure(t *testing.T) {
+	clock := newFakeClock()
+	first := tokenFor(t, "first", t0.Add(300*time.Second))
+	src := &fakeSource{value: first, r: refreshRule{nearExpiry: true, retry: 5 * time.Second}}
+	c := mustCache(t, src, clock)
+
+	src.set("", errors.New("503 Service Unavailable"))
+	src.slow = func() { clock.Advance(17 * time.Second) }
+	clock.Advance(250 * time.Second)
+	for range 10 {
+		mustCurrent(t, c)
+	}
+	if n := src.reads.Load(); n != 2 {
+		t.Errorf("reads = %d, want 2: the first, and one for the ten callers", n)
+	}
+
+	clock.Advance(20 * time.Second) // 13 seconds left, less than the next renewal takes
+	_, err := c.current(t.Context())
+	var jwtErr *JWTError
+	if !errors.As(err, &jwtErr) || jwtErr.Kind != JWTExpiredDuringRun {
+		t.Errorf("err = %v, want a JWTExpiredDuringRun: the copy expired while the source was asked", err)
 	}
 }
 

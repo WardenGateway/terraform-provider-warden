@@ -1,7 +1,9 @@
 package provider_test
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/stephnangue/warden/api"
 )
 
@@ -35,6 +38,7 @@ func runJWT(t *testing.T, env map[string]string, steps ...resource.TestStep) {
 	t.Setenv("WARDEN_TOKEN", "")
 	t.Setenv("WARDEN_ROLE", "")
 	t.Setenv("WARDEN_AUTH_NAMESPACE", "")
+	t.Setenv(actionsAudience, "")
 	for k, v := range env {
 		t.Setenv(k, v)
 	}
@@ -98,11 +102,16 @@ variable "token_file" {
 }
 
 // The environment never chooses the sign-in: with a JWT that works in
-// WARDEN_TOKEN and jwt null, the session is used.
+// WARDEN_TOKEN, a runner that gives one, and jwt null, the session is used.
 func TestAccProviderJWT_NullIsTheSession(t *testing.T) {
 	acctest.SkipUnlessAcc(t)
 	issuer := acctest.NewJWTIssuer(t)
 	ns := acctest.JWTNamespace(t, issuer)
+	runner := acctest.NewActionsRunner(t, issuer, time.Hour)
+	for k, v := range runner.Env {
+		t.Setenv(k, v)
+	}
+	t.Setenv(actionsAudience, "warden")
 	t.Setenv("WARDEN_TOKEN", issuer.Sign(t, nil))
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { acctest.PreCheckSession(t) },
@@ -302,39 +311,45 @@ func TestAccProviderJWT_RoleWithAProviderPath(t *testing.T) {
 	})
 }
 
-// A token the platform replaces in the middle of an apply is followed. While
-// Warden fetches the new mount's keys, inside the apply, the test replaces
-// the file's token and takes the role from the first one: what comes after
-// succeeds only with the second.
+// A token the platform replaces in the middle of an apply is followed.
 func TestAccProviderJWT_ReplacedDuringTheApply(t *testing.T) {
 	acctest.SkipUnlessAcc(t)
 	issuer := acctest.NewJWTIssuer(t)
 	ns := acctest.JWTNamespace(t, issuer)
-	c := acctest.ClientIn(t, ns)
 	file := acctest.TokenFile(t, issuer.Sign(t, nil))
 	second := issuer.Sign(t, map[string]any{"generation": "2"})
+	runJWT(t, nil, duringTheApply(t, issuer, ns, asPipeline(file), func() {
+		if err := os.WriteFile(file, []byte(second), 0o600); err != nil {
+			t.Error(err)
+		}
+		// The provider reads the file again once its copy is a second old.
+		time.Sleep(1200 * time.Millisecond)
+	}))
+}
 
+// duringTheApply is a step whose apply needs a second token. While Warden
+// fetches the new mount's keys, inside the apply, replace makes the next
+// token a generation 2 one, and the role is taken from generation 1: the
+// policy that comes after succeeds only with the new token.
+func duringTheApply(t *testing.T, issuer *acctest.JWTIssuer, ns, attrs string, replace func()) resource.TestStep {
+	t.Helper()
+	c := acctest.ClientIn(t, ns)
 	var once sync.Once
 	var replaced atomic.Bool
 	keys := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		once.Do(func() {
-			if err := os.WriteFile(file, []byte(second), 0o600); err != nil {
-				t.Error(err)
-			}
 			if err := acctest.GrantGeneration(t, c, "2"); err != nil {
 				t.Error(err)
 			}
-			// The provider reads the file again once its copy is a second old.
-			time.Sleep(1200 * time.Millisecond)
+			replace()
 			replaced.Store(true)
 		})
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(issuer.KeySet(t))
 	}))
 	t.Cleanup(keys.Close)
-
-	runJWT(t, nil, resource.TestStep{
-		Config: acctest.ConfigJWT(ns, asPipeline(file), fmt.Sprintf(`
+	return resource.TestStep{
+		Config: acctest.ConfigJWT(ns, attrs, fmt.Sprintf(`
 resource "warden_auth_jwt" "other" {
   path            = "other"
   jwks_url        = %q
@@ -347,9 +362,64 @@ resource "warden_policy" "after" {
   depends_on = [warden_auth_jwt.other]
 }
 `, keys.URL)),
-		Check: resource.TestCheckResourceAttr("warden_policy.after", "name", "after"),
+		Check: func(*terraform.State) error {
+			if !replaced.Load() {
+				return errors.New("Warden did not fetch the keys during the apply: the token was never replaced")
+			}
+			return nil
+		},
+	}
+}
+
+// actionsAudience turns the request to the Actions runner on.
+const actionsAudience = "WARDEN_ACTIONS_ID_TOKEN_AUDIENCE"
+
+// In an Actions job, the provider requests the job's ID token and renews it
+// during the apply.
+func TestAccProviderJWT_Actions(t *testing.T) {
+	acctest.SkipUnlessAcc(t)
+	issuer := acctest.NewJWTIssuer(t)
+	ns := acctest.JWTNamespace(t, issuer)
+	runner := acctest.NewActionsRunner(t, issuer, 9*time.Second)
+	env := maps.Clone(runner.Env)
+	env[actionsAudience] = "warden"
+	env["WARDEN_ROLE"] = acctest.JWTRole
+	step := duringTheApply(t, issuer, ns, "jwt = {}", func() {
+		given := runner.SetClaims(map[string]any{"generation": "2"})
+		// A token of 9 seconds is renewed with a third of its life left. The
+		// wait stays under the 10 seconds Warden gives the keys.
+		time.Sleep(time.Until(given.Add(6500 * time.Millisecond)))
 	})
-	if !replaced.Load() {
-		t.Error("Warden did not fetch the keys during the apply: the token was never replaced")
+	runJWT(t, env, step)
+}
+
+// The runner's own variables turn nothing on, and two sources are an error:
+// the runner is never asked.
+func TestAccProviderJWT_ActionsNotAsked(t *testing.T) {
+	acctest.SkipUnlessAcc(t)
+	issuer := acctest.NewJWTIssuer(t)
+	token := issuer.Sign(t, nil)
+	tests := []struct {
+		name, attrs string
+		env         map[string]string
+		want        string
+	}{
+		{"no source", "jwt = {}", nil, "No JWT in the environment"},
+		{"two variables", "jwt = {}", map[string]string{"WARDEN_TOKEN": token, actionsAudience: "warden"}, "Two sources for the JWT"},
+		{"a file and a variable", asPipeline(acctest.TokenFile(t, token)), map[string]string{actionsAudience: "warden"}, "Two sources for the JWT"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runner := acctest.NewActionsRunner(t, issuer, time.Hour)
+			env := maps.Clone(runner.Env)
+			maps.Copy(env, tt.env)
+			runJWT(t, env, resource.TestStep{
+				Config:      acctest.ConfigJWT("", tt.attrs, callerOnly),
+				ExpectError: wrapped(tt.want),
+			})
+			if n := runner.Requests(); n != 0 {
+				t.Errorf("the runner was asked %d times", n)
+			}
+		})
 	}
 }

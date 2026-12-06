@@ -173,9 +173,10 @@ jobs:
           TF_ACC_LOG_PATH: ${{ runner.temp }}/acc.log
         run: go test -v -count=1 -timeout 15m ./internal/provider/ ./internal/acctest/
       # The run logged everything at TRACE: neither session's ticket nor key
-      # may be in it, nor a JWT the tests signed. The check fails, rather than
-      # passes, on a log that holds no Warden request, or with no JWT to look
-      # for, since it would prove nothing.
+      # may be in it, nor a JWT the tests signed or a request token of their
+      # fake Actions runner. The check fails, rather than passes, on a log that
+      # holds no Warden request, or with no JWT to look for, since it would
+      # prove nothing.
       - name: No secret in the log
         if: ${{ !cancelled() }}
         run: |
@@ -194,7 +195,7 @@ jobs:
           ls "$WARDEN_ACC_JWT_DIR"/*.jwt > /dev/null || { echo "::error::the tests kept no JWT to look for"; exit 1; }
           for f in "$WARDEN_ACC_JWT_DIR"/*.jwt; do
             if grep -qF -f "$f" "$log"; then
-              echo "::error::the log holds a JWT"
+              echo "::error::the log holds a JWT or a request token"
               found=1
             fi
           done

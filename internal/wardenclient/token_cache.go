@@ -43,8 +43,7 @@ func newTokenCache(ctx context.Context, src tokenSource, now func() time.Time) (
 	if now == nil {
 		now = time.Now
 	}
-	at := now()
-	tok, err := readToken(ctx, src, at)
+	tok, at, err := readToken(ctx, src, now)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +67,9 @@ func (c *tokenCache) current(ctx context.Context) (string, error) {
 	defer c.mu.Unlock()
 	now := c.now()
 	if c.stale(now) {
-		c.renew(ctx, now)
+		// The source may take seconds to answer, and the copy may expire
+		// meanwhile.
+		now = c.renew(ctx)
 	}
 	if c.token.Expired(now) {
 		return "", &JWTError{
@@ -106,12 +107,13 @@ func (c *tokenCache) stale(now time.Time) bool {
 // renew asks the source once. A token that parses and has not expired
 // replaces the copy. Anything else (a file caught half-written, a source
 // that fails) is logged without the token, and the copy is kept. c.mu is
-// held.
-func (c *tokenCache) renew(ctx context.Context, now time.Time) {
+// held. It returns the time of the answer, which the retry rule counts from:
+// the requests that waited for a slow failure don't each ask again.
+func (c *tokenCache) renew(ctx context.Context) time.Time {
 	// A request that Terraform cancels must not fail the read for the
 	// others waiting on it: the read keeps the context's logger, not its
 	// cancellation.
-	tok, err := readToken(context.WithoutCancel(ctx), c.src, now)
+	tok, now, err := readToken(context.WithoutCancel(ctx), c.src, c.now)
 	c.askedAt = now
 	if err != nil {
 		c.lastErr = err
@@ -119,11 +121,11 @@ func (c *tokenCache) renew(ctx context.Context, now time.Time) {
 			"source": c.src.source().String(),
 			"error":  err.Error(),
 		})
-		return
+		return now
 	}
 	c.lastErr = nil
 	if tok.raw == c.token.raw {
-		return
+		return now
 	}
 	c.token, c.gotAt = tok, now
 	fields := map[string]any{"source": c.src.source().String()}
@@ -131,25 +133,27 @@ func (c *tokenCache) renew(ctx context.Context, now time.Time) {
 		fields["expires_at"] = exp.Format(time.RFC3339)
 	}
 	tflog.Debug(ctx, "Read a newer JWT", fields)
+	return now
 }
 
-// readToken asks src once: a token that parses and has not expired at now.
-// Its error is a *JWTError naming the source.
-func readToken(ctx context.Context, src tokenSource, now time.Time) (*Token, error) {
+// readToken asks src once: a token that parses and has not expired when the
+// answer came, at. Its error is a *JWTError naming the source.
+func readToken(ctx context.Context, src tokenSource, now func() time.Time) (tok *Token, at time.Time, err error) {
 	value, err := src.read(ctx)
+	at = now()
 	if err != nil {
-		return nil, err
+		return nil, at, err
 	}
-	tok, err := ParseJWT(value)
+	tok, err = ParseJWT(value)
 	if err != nil {
 		var jwtErr *JWTError
 		if errors.As(err, &jwtErr) {
 			jwtErr.Source = src.source()
 		}
-		return nil, err
+		return nil, at, err
 	}
-	if tok.Expired(now) {
-		return nil, &JWTError{Kind: JWTExpired, Source: src.source(), ExpiresAt: tok.claims.ExpiresAt, Now: now}
+	if tok.Expired(at) {
+		return nil, at, &JWTError{Kind: JWTExpired, Source: src.source(), ExpiresAt: tok.claims.ExpiresAt, Now: at}
 	}
-	return tok, nil
+	return tok, at, nil
 }

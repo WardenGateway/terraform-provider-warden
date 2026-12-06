@@ -24,8 +24,10 @@ func jwtAttribute() schema.Attribute {
 	return schema.SingleNestedAttribute{
 		MarkdownDescription: "Sign in with a JWT instead of a `warden login` session: a pipeline's ID token, a " +
 			"Kubernetes service-account token or a JWT-SVID. The provider presents it on every request. " +
-			"`token_file` or `token_env` names where it is. With neither, `jwt = {}`, it is the value of " +
-			"`WARDEN_TOKEN`.",
+			"`token_file` or `token_env` names where it is. With neither, `jwt = {}`, a variable says: " +
+			"`WARDEN_TOKEN` holds it, or `WARDEN_ACTIONS_ID_TOKEN_AUDIENCE` makes the provider request the job's ID " +
+			"token in GitHub or Forgejo Actions, for the audience it holds, and renew it during the run. The second " +
+			"beside any other source is an error.",
 		Optional: true,
 		Attributes: map[string]schema.Attribute{
 			"token_file": schema.StringAttribute{

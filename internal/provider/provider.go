@@ -63,8 +63,9 @@ func (p *WardenProvider) Schema(_ context.Context, _ provider.SchemaRequest, res
 			"have at least 5 minutes left.\n" +
 			"- **A pipeline** sets `jwt`, and the provider presents its JWT.\n\n" +
 			"The provider block alone chooses between them: a variable in the environment never does. " +
-			"`WARDEN_TOKEN` and `WARDEN_AUTH_NAMESPACE` are read with `jwt` only, and `WARDEN_CLIENT_CERT` never: " +
-			"the provider warns when one is set and not used. `WARDEN_CACERT`, `WARDEN_CAPATH`, " +
+			"`WARDEN_TOKEN`, `WARDEN_ACTIONS_ID_TOKEN_AUDIENCE` and `WARDEN_AUTH_NAMESPACE` are read with `jwt` " +
+			"only, and `WARDEN_CLIENT_CERT` never: the provider warns when one is set and not used. " +
+			"`WARDEN_CACERT`, `WARDEN_CAPATH`, " +
 			"`WARDEN_TLS_SERVER_NAME`, `WARDEN_SKIP_VERIFY`, `WARDEN_MAX_RETRIES` and `WARDEN_CLIENT_TIMEOUT` are " +
 			"read as the `warden` CLI reads them.",
 		Attributes: map[string]schema.Attribute{
