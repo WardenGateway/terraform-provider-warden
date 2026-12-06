@@ -20,7 +20,7 @@ type JWTConfig struct {
 	TokenFile string
 	// TokenEnv is jwt.token_env: the name of the variable that holds the
 	// JWT. "" when unset. With neither set (jwt = {}), the JWT is
-	// WARDEN_TOKEN's.
+	// WARDEN_TOKEN's, or the Actions runner's when EnvActionsAudience is set.
 	TokenEnv string
 	// AuthNamespace is the auth_namespace attribute; nil (null) leaves it to
 	// WARDEN_AUTH_NAMESPACE, then the provider's namespace. "" and "/" name
@@ -67,17 +67,19 @@ func (*JWTSignIn) TLS(*api.Config) error { return nil }
 
 // Attach resolves the auth namespace, reads the first token, and makes c
 // present the freshest token on every attempt, with the auth namespace's
-// header. All of it is local: a token that can't be read, is not a JWT or
-// has expired is an error before any request is sent.
+// header. Nothing is sent to Warden: a token that can't be read, is not a JWT
+// or has expired is an error before any request. Only the Actions runner is
+// asked for its token here.
 //
-// A token is never refused for having little time left: a token from a
-// file is replaced during the run, and one from a variable gets a warning.
+// A token is never refused for having little time left: one from a file or
+// the runner is replaced during the run, and one from a variable gets a
+// warning.
 func (s *JWTSignIn) Attach(ctx context.Context, c *api.Client, _, namespace string) (*Credential, error) {
 	authNS, err := s.authNamespace(namespace)
 	if err != nil {
 		return nil, err
 	}
-	src, err := s.source()
+	src, err := s.source(c.Headers().Get("User-Agent"))
 	if err != nil {
 		return nil, err
 	}
@@ -156,21 +158,39 @@ func isAncestor(parent, ns string) bool {
 	return parent == "" || parent == ns || strings.HasPrefix(ns, parent+"/")
 }
 
-// source is where the token comes from: the file, the variable jwt names,
-// or WARDEN_TOKEN for jwt = {}.
-func (s *JWTSignIn) source() (tokenSource, error) {
+// source is where the token comes from: the file or the variable jwt names,
+// or for jwt = {}, the Actions runner when EnvActionsAudience is set, else
+// WARDEN_TOKEN. EnvActionsAudience beside another source is an error: to
+// choose one would sign in as whoever that one says.
+func (s *JWTSignIn) source(userAgent string) (tokenSource, error) {
+	var src tokenSource
+	named := true
 	switch {
 	case s.cfg.TokenFile != "" && s.cfg.TokenEnv != "":
 		// The provider's schema refuses it first.
 		return nil, errors.New("jwt.token_file and jwt.token_env are both set: set one")
 	case s.cfg.TokenFile != "":
-		return newFileSource(s.cfg.TokenFile), nil
+		src = newFileSource(s.cfg.TokenFile)
 	case s.cfg.TokenEnv != "":
-		return newEnvSource(s.cfg.TokenEnv), nil
+		src = newEnvSource(s.cfg.TokenEnv)
 	default:
-		return newWardenTokenSource(), nil
+		src = newWardenTokenSource()
+		named = strings.TrimSpace(os.Getenv(api.EnvWardenToken)) != ""
 	}
+	audience := actionsAudience()
+	switch {
+	case audience == "":
+		return src, nil
+	case named:
+		return nil, &JWTError{Kind: JWTTwoSources, Source: src.source()}
+	}
+	return newActionsSource(audience, userAgent), nil
 }
+
+// AdviceActions is what to do about a token that a run outlasts, on a platform
+// whose tokens live for minutes.
+const AdviceActions = "In GitHub or Forgejo Actions, the provider can request the tokens itself: write jwt = {} and set " +
+	EnvActionsAudience + " in the workflow, in place of the token."
 
 // expiresSoon warns that a token no source can replace has less than
 // ExpiryFloor left. Configure goes on: the run may be short enough.
@@ -178,7 +198,7 @@ func expiresSoon(src TokenSource, exp time.Time, left time.Duration) Warning {
 	return Warning{
 		Summary: "The JWT expires soon",
 		Detail: fmt.Sprintf("The JWT in %s expires in %s, at %s, and a token from the environment can't be "+
-			"replaced during a run. A run that lasts longer fails half-way.",
+			"replaced during a run. A run that lasts longer fails half-way. "+AdviceActions,
 			src, shortDuration(left), exp.Local().Format("15:04")),
 	}
 }

@@ -5,7 +5,7 @@ description: |-
   Manage Warden https://github.com/stephnangue/warden.
   The provider signs in as a person or as a pipeline:
   A person runs warden login for the address and namespace below, then Terraform. The provider uses that session. It reads it again each time Terraform configures the provider, and needs it to have at least 5 minutes left.A pipeline sets jwt, and the provider presents its JWT.
-  The provider block alone chooses between them: a variable in the environment never does. WARDEN_TOKEN and WARDEN_AUTH_NAMESPACE are read with jwt only, and WARDEN_CLIENT_CERT never: the provider warns when one is set and not used. WARDEN_CACERT, WARDEN_CAPATH, WARDEN_TLS_SERVER_NAME, WARDEN_SKIP_VERIFY, WARDEN_MAX_RETRIES and WARDEN_CLIENT_TIMEOUT are read as the warden CLI reads them.
+  The provider block alone chooses between them: a variable in the environment never does. WARDEN_TOKEN, WARDEN_ACTIONS_ID_TOKEN_AUDIENCE and WARDEN_AUTH_NAMESPACE are read with jwt only, and WARDEN_CLIENT_CERT never: the provider warns when one is set and not used. WARDEN_CACERT, WARDEN_CAPATH, WARDEN_TLS_SERVER_NAME, WARDEN_SKIP_VERIFY, WARDEN_MAX_RETRIES and WARDEN_CLIENT_TIMEOUT are read as the warden CLI reads them.
 ---
 
 # warden Provider
@@ -17,7 +17,7 @@ The provider signs in as a person or as a pipeline:
 - **A person** runs `warden login` for the address and namespace below, then Terraform. The provider uses that session. It reads it again each time Terraform configures the provider, and needs it to have at least 5 minutes left.
 - **A pipeline** sets `jwt`, and the provider presents its JWT.
 
-The provider block alone chooses between them: a variable in the environment never does. `WARDEN_TOKEN` and `WARDEN_AUTH_NAMESPACE` are read with `jwt` only, and `WARDEN_CLIENT_CERT` never: the provider warns when one is set and not used. `WARDEN_CACERT`, `WARDEN_CAPATH`, `WARDEN_TLS_SERVER_NAME`, `WARDEN_SKIP_VERIFY`, `WARDEN_MAX_RETRIES` and `WARDEN_CLIENT_TIMEOUT` are read as the `warden` CLI reads them.
+The provider block alone chooses between them: a variable in the environment never does. `WARDEN_TOKEN`, `WARDEN_ACTIONS_ID_TOKEN_AUDIENCE` and `WARDEN_AUTH_NAMESPACE` are read with `jwt` only, and `WARDEN_CLIENT_CERT` never: the provider warns when one is set and not used. `WARDEN_CACERT`, `WARDEN_CAPATH`, `WARDEN_TLS_SERVER_NAME`, `WARDEN_SKIP_VERIFY`, `WARDEN_MAX_RETRIES` and `WARDEN_CLIENT_TIMEOUT` are read as the `warden` CLI reads them.
 
 ## Example Usage
 
@@ -38,7 +38,7 @@ provider "warden" {
 
 - `address` (String) Warden's address, such as `https://warden.example.com`. Defaults to `WARDEN_ADDR`. There is no default address.
 - `auth_namespace` (String) The namespace that checks the JWT and grants its role: the provider's namespace or one of its parents, named from the root. Its `auto_auth_path` names the auth mount that admits the JWT. Defaults to `WARDEN_AUTH_NAMESPACE`, then the provider's namespace; `""` and `"/"` name the root. Not used without `jwt`: a session names its own namespace.
-- `jwt` (Attributes) Sign in with a JWT instead of a `warden login` session: a pipeline's ID token, a Kubernetes service-account token or a JWT-SVID. The provider presents it on every request. `token_file` or `token_env` names where it is. With neither, `jwt = {}`, it is the value of `WARDEN_TOKEN`. (see [below for nested schema](#nestedatt--jwt))
+- `jwt` (Attributes) Sign in with a JWT instead of a `warden login` session: a pipeline's ID token, a Kubernetes service-account token or a JWT-SVID. The provider presents it on every request. `token_file` or `token_env` names where it is. With neither, `jwt = {}`, a variable says: `WARDEN_TOKEN` holds it, or `WARDEN_ACTIONS_ID_TOKEN_AUDIENCE` makes the provider request the job's ID token in GitHub or Forgejo Actions, for the audience it holds, and renew it during the run. The second beside any other source is an error. (see [below for nested schema](#nestedatt--jwt))
 - `namespace` (String) The namespace the provider works in, such as `team-a`. A resource's `namespace` is relative to it. Defaults to `WARDEN_NAMESPACE`, then the root; `""` and `"/"` name the root. A session of a parent namespace is used when this namespace has none.
 - `role` (String) The role every request is sent under. Defaults to `WARDEN_ROLE`, then the role of your `warden login` session. Required with `jwt`: a JWT has no role of its own. The provider stops when it is not granted.
 

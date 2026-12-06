@@ -31,13 +31,40 @@ func describeJWT(e *wardenclient.JWTError, action string, now time.Time) (string
 			"and succeeded, before Terraform.", src.Attr, src)
 	case wardenclient.JWTVariableUnset:
 		if src.Attr == "" {
-			return "No JWT in " + src.Name, fmt.Sprintf("jwt = {} takes the JWT from %s, and the variable is unset or "+
-				"empty. Set it in the step that runs Terraform, or name a file with jwt.token_file.", src)
+			return "No JWT in the environment", fmt.Sprintf("jwt = {} takes the JWT from the environment, and neither "+
+				"variable is set: %s, which holds a token, or %s, which makes the provider request the job's ID token in "+
+				"GitHub or Forgejo Actions. Set one in the step that runs Terraform, or name a file with jwt.token_file.",
+				src, wardenclient.EnvActionsAudience)
 		}
 		return "No JWT in " + src.Name, fmt.Sprintf("%s names %s, and the variable is unset or empty. Check that the "+
 			"pipeline sets it for the step that runs Terraform.", src.Attr, src)
+	case wardenclient.JWTTwoSources:
+		const summary = "Two sources for the JWT"
+		if src.Attr == "" {
+			return summary, fmt.Sprintf("jwt = {} takes the JWT from the environment, and two variables name one: %s "+
+				"holds a token, and %s makes the provider request one from the Actions runner. The provider does not "+
+				"choose between them. Unset one for the step that runs Terraform.", src, wardenclient.EnvActionsAudience)
+		}
+		return summary, fmt.Sprintf("%s names %s, and %s makes the provider request the JWT from the Actions runner. "+
+			"The provider does not choose between them. Unset the variable for the step that runs Terraform, or write "+
+			"jwt = {}.", src.Attr, src, wardenclient.EnvActionsAudience)
+	case wardenclient.JWTActionsUnset:
+		return "This job can't request an ID token", fmt.Sprintf("%s is set, and %s is unset. The runner sets it only in "+
+			"a job that may request the token. In GitHub Actions, the job needs:\n\n"+
+			"    permissions:\n"+
+			"      id-token: write\n\n"+
+			"In Forgejo Actions:\n\n"+
+			"    enable-openid-connect: true\n\n"+
+			"Outside such a job, unset %[1]s.", wardenclient.EnvActionsAudience, e.Variable)
+	case wardenclient.JWTActionsAddress:
+		return "The runner's token address can't be used", wardenclient.EnvActionsRequestURL + " is not an https URL. " +
+			"The provider sends the job's request token over https only."
+	case wardenclient.JWTActionsFailed:
+		return noIDToken, sentence(tokenServiceFailed(e)) + " " + tokenServiceAdvice(e)
 	case wardenclient.JWTMalformed:
 		switch {
+		case src.Kind == wardenclient.TokenActions:
+			return noIDToken, sentence(tokenServiceFailed(e)) + " " + tokenServiceAdvice(e)
 		case inFile:
 			return "Not a JWT", fmt.Sprintf("%s: %s does not hold a JWT: %s. Look at what the pipeline wrote there: an "+
 				"error page or a whole JSON answer is a common cause.", src.Attr, src, e.Reason)
@@ -53,23 +80,78 @@ func describeJWT(e *wardenclient.JWTError, action string, now time.Time) (string
 		return src.Name + " is not a JWT", fmt.Sprintf("%s names %s, and its value is not a JWT: %s. Check what the "+
 			"pipeline puts in it.", src.Attr, src, e.Reason)
 	case wardenclient.JWTExpired:
+		if src.Kind == wardenclient.TokenActions {
+			return "The JWT has expired", fmt.Sprintf("%s gave a JWT that expired at %s (%s ago). A new token is valid "+
+				"when it is given, so check this machine's clock: it reads %s.", capitalize(src.String()),
+				moment(e.ExpiresAt, now), humanDuration(e.Now.Sub(e.ExpiresAt)), clock(e.Now, now))
+		}
 		return "The JWT has expired", fmt.Sprintf("The JWT in %s expired at %s (%s ago). The pipeline gets a new one "+
 			"before Terraform runs. If the token is new, check this machine's clock: it reads %s.",
 			src, moment(e.ExpiresAt, now), humanDuration(e.Now.Sub(e.ExpiresAt)), clock(e.Now, now))
 	case wardenclient.JWTExpiredDuringRun:
+		var last *wardenclient.JWTError
+		hasLast := errors.As(e.Err, &last)
+		if src.Kind == wardenclient.TokenActions {
+			detail := fmt.Sprintf("%sthe request was not sent. The job's ID token expired at %s", lead(action),
+				moment(e.ExpiresAt, now))
+			if hasLast {
+				detail += ", and no new one was given: " + tokenServiceFailed(last)
+			}
+			return "The JWT expired during this run", detail + ". What was written before is in the state: run the job again."
+		}
 		why, advice := "a token from the environment can't be replaced during a run", "Use a token that outlasts the run."
 		if inFile {
 			why, advice = "the file holds no newer one", "For a run that outlasts its token, keep the file fresh."
-			var last *wardenclient.JWTError
-			if errors.As(e.Err, &last) && last.Kind != wardenclient.JWTExpired {
+			if hasLast && last.Kind != wardenclient.JWTExpired {
 				why = "no newer one could be read: " + last.Error()
 			}
 		}
+		advice += " " + wardenclient.AdviceActions
 		return "The JWT expired during this run", fmt.Sprintf("%sthe request was not sent. The JWT in %s expired at %s, "+
 			"and %s. What was written before is in the state: get a new token and apply again. %s",
 			lead(action), src, moment(e.ExpiresAt, now), why, advice)
 	}
 	return "The JWT can't be used", sentence(e.Error())
+}
+
+const noIDToken = "The runner gave no ID token"
+
+// tokenServiceFailed says what the Actions runner's token service did
+// instead of giving a token. Its answer's body is never in e.
+func tokenServiceFailed(e *wardenclient.JWTError) string {
+	switch e.Kind {
+	case wardenclient.JWTMalformed:
+		return e.Source.String() + " answered 200 with no JWT in it"
+	case wardenclient.JWTActionsFailed:
+	default:
+		return e.Error()
+	}
+	what := fmt.Sprintf("%s answered %d", e.Source, e.Status)
+	if e.Status == 0 {
+		what = "the request to " + e.Source.String() + " failed"
+	}
+	if e.Attempts > 1 {
+		what += fmt.Sprintf(", %d times", e.Attempts)
+	}
+	if e.Err != nil {
+		what += ": " + e.Err.Error()
+	}
+	return what
+}
+
+func tokenServiceAdvice(e *wardenclient.JWTError) string {
+	const between = "such as a proxy"
+	switch {
+	case e.Kind == wardenclient.JWTMalformed:
+		return "Something in between, " + between + ", may have answered for it."
+	case e.Status == 401 || e.Status == 403:
+		return "Check that the job may request the token: in GitHub Actions, permissions: id-token: write; in Forgejo " +
+			"Actions, enable-openid-connect: true."
+	case e.Status >= 300 && e.Status < 500 && e.Status != 429:
+		return "Check the value of " + wardenclient.EnvActionsAudience + ", and that nothing in between, " + between +
+			", answers for it."
+	}
+	return "Run the job again. If it lasts, check that the runner can reach " + e.Source.Name + "."
 }
 
 func describeAuthNamespace(e *wardenclient.AuthNamespaceError) (string, string) {

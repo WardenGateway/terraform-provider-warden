@@ -10,17 +10,22 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/WardenGateway/terraform-provider-warden/internal/wardenapi"
+	"github.com/WardenGateway/terraform-provider-warden/internal/wardenclient"
 	"github.com/stephnangue/warden/api"
 )
 
-// EnvJWTDir names a directory that keeps every JWT the tests sign, for CI's
-// check that none is in the log.
+// EnvJWTDir names a directory that keeps every JWT the tests sign, and the
+// fake runner's request tokens, for CI's check that none is in the log.
 const EnvJWTDir = "WARDEN_ACC_JWT_DIR"
 
 // What JWTNamespace sets up, and the claims a JWT from JWTIssuer.Sign has.
@@ -101,17 +106,82 @@ func (i *JWTIssuer) Sign(t *testing.T, claims map[string]any) string {
 	s.FillBytes(sig[32:])
 	token := signed + "." + enc.EncodeToString(sig)
 
-	if dir := os.Getenv(EnvJWTDir); dir != "" {
-		f, err := os.CreateTemp(dir, "*.jwt")
-		if err != nil {
-			t.Fatalf("%s: %v", EnvJWTDir, err)
-		}
-		defer f.Close()
-		if _, err := f.WriteString(token); err != nil {
-			t.Fatalf("%s: %v", EnvJWTDir, err)
-		}
-	}
+	keepSecret(t, token)
 	return token
+}
+
+// keepSecret keeps secret in EnvJWTDir, when it is set.
+func keepSecret(t *testing.T, secret string) {
+	t.Helper()
+	dir := os.Getenv(EnvJWTDir)
+	if dir == "" {
+		return
+	}
+	f, err := os.CreateTemp(dir, "*.jwt")
+	if err != nil {
+		t.Fatalf("%s: %v", EnvJWTDir, err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(secret); err != nil {
+		t.Fatalf("%s: %v", EnvJWTDir, err)
+	}
+}
+
+// ActionsRunner is the token service of an Actions runner, as a job that may
+// request an ID token sees it.
+type ActionsRunner struct {
+	// Env is what the runner sets in the job's environment.
+	Env map[string]string
+
+	mu       sync.Mutex
+	claims   map[string]any
+	requests int
+	last     time.Time
+}
+
+// NewActionsRunner starts one that gives issuer's JWTs, each valid for life
+// and for the audience it is asked for.
+func NewActionsRunner(t *testing.T, issuer *JWTIssuer, life time.Duration) *ActionsRunner {
+	t.Helper()
+	requestToken := "runner-" + rand.Text()
+	keepSecret(t, requestToken)
+	r := &ActionsRunner{claims: map[string]any{}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.requests++
+		if req.Header.Get("Authorization") != "Bearer "+requestToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		r.last = time.Now()
+		claims := maps.Clone(r.claims)
+		claims["aud"] = req.URL.Query().Get("audience")
+		claims["exp"] = r.last.Add(life).Unix()
+		_ = json.NewEncoder(w).Encode(map[string]any{"count": 1, "value": issuer.Sign(t, claims)})
+	}))
+	t.Cleanup(srv.Close)
+	r.Env = map[string]string{
+		wardenclient.EnvActionsRequestURL:   srv.URL + "/?api-version=2.0",
+		wardenclient.EnvActionsRequestToken: requestToken,
+	}
+	return r
+}
+
+// SetClaims adds claims to the JWTs it gives from now on, and returns when it
+// gave the last one.
+func (r *ActionsRunner) SetClaims(claims map[string]any) time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	maps.Copy(r.claims, claims)
+	return r.last
+}
+
+// Requests is how many requests it received.
+func (r *ActionsRunner) Requests() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.requests
 }
 
 // TokenFile writes token to a new file and returns its path.

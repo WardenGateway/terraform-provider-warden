@@ -173,25 +173,32 @@ func TestProvider_ChoosesTheSignIn(t *testing.T) {
 	tests := []struct {
 		name     string
 		block    block
+		audience string // WARDEN_ACTIONS_ID_TOKEN_AUDIENCE
 		err      string
 		warnings []string
 	}{
-		{"no jwt, with what looks like a pipeline's environment", block{}, noSession, []string{
+		{"no jwt, with what looks like a pipeline's environment", block{}, "", noSession, []string{
 			"WARDEN_TOKEN is set and not used", "WARDEN_AUTH_NAMESPACE is set and not used",
 		}},
-		{"auth_namespace without jwt is no error", block{"auth_namespace": "/"}, noSession, []string{
+		{"no jwt, in a job set up to request its token", block{}, "warden", noSession, []string{
+			"WARDEN_TOKEN is set and not used", "WARDEN_ACTIONS_ID_TOKEN_AUDIENCE is set and not used",
+			"WARDEN_AUTH_NAMESPACE is set and not used",
+		}},
+		{"auth_namespace without jwt is no error", block{"auth_namespace": "/"}, "", noSession, []string{
 			"WARDEN_TOKEN is set and not used", "WARDEN_AUTH_NAMESPACE is set and not used",
 		}},
-		{"token_file", block{"jwt": block{"token_file": missing}}, noToken, []string{"WARDEN_TOKEN is set and not used"}},
-		{"jwt = {}", block{"jwt": block{}}, "WARDEN_TOKEN is not a JWT", nil},
-		{"token_env", block{"jwt": block{"token_env": "TF_TEST_UNSET"}}, "No JWT in TF_TEST_UNSET", []string{"WARDEN_TOKEN is set and not used"}},
-		{"auth_namespace", block{"jwt": block{}, "auth_namespace": "team-b"}, "Invalid auth_namespace", nil},
+		{"token_file", block{"jwt": block{"token_file": missing}}, "", noToken, []string{"WARDEN_TOKEN is set and not used"}},
+		{"jwt = {}", block{"jwt": block{}}, "", "WARDEN_TOKEN is not a JWT", nil},
+		{"jwt = {} and two variables", block{"jwt": block{}}, "warden", "Two sources for the JWT", nil},
+		{"token_env", block{"jwt": block{"token_env": "TF_TEST_UNSET"}}, "", "No JWT in TF_TEST_UNSET", []string{"WARDEN_TOKEN is set and not used"}},
+		{"auth_namespace", block{"jwt": block{}, "auth_namespace": "team-b"}, "", "Invalid auth_namespace", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			offline(t)
 			for k, v := range map[string]string{
-				"WARDEN_TOKEN": "x", "WARDEN_AUTH_NAMESPACE": "/", "WARDEN_CLIENT_CERT": "", "WARDEN_CLIENT_KEY": "",
+				"WARDEN_ACTIONS_ID_TOKEN_AUDIENCE": tt.audience,
+				"WARDEN_TOKEN":                     "x", "WARDEN_AUTH_NAMESPACE": "/", "WARDEN_CLIENT_CERT": "", "WARDEN_CLIENT_KEY": "",
 				"CI": "true", "GITHUB_ACTIONS": "true", "ACTIONS_ID_TOKEN_REQUEST_URL": "https://127.0.0.1:1", "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "x",
 			} {
 				t.Setenv(k, v)

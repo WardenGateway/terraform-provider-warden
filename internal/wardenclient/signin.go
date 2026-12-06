@@ -85,6 +85,10 @@ func IgnoredVariables(signIn SignIn) []Warning {
 				", which jwt.token_env names. "+api.EnvWardenToken+" is ignored.")
 		}
 	}
+	if actionsAudience() != "" && !isJWT {
+		ignored(EnvActionsAudience, viaSession+". "+EnvActionsAudience+" is ignored. "+
+			"To sign in with the job's ID token, add jwt = {} to the provider block.")
+	}
 	if os.Getenv(api.EnvWardenClientCert) != "" || os.Getenv(api.EnvWardenClientKey) != "" {
 		ignored(api.EnvWardenClientCert, "This version of the provider signs in with a warden login session "+
 			"or a JWT, and presents no client certificate. "+api.EnvWardenClientCert+" and "+
