@@ -93,7 +93,8 @@ func TestDescribe(t *testing.T) {
 			summary: "No warden login session",
 			detail: "No session for https://warden.example.com, namespace team-a/dev or a parent namespace, in " +
 				"/home/ada/.warden/sessions. Sign in, then run Terraform again (add -path=… if your auth mount is not " +
-				"auth/oidc/):\n\n    WARDEN_ADDR=https://warden.example.com warden login -namespace=team-a/dev",
+				"auth/oidc/):\n\n    WARDEN_ADDR=https://warden.example.com warden login -namespace=team-a/dev\n\n" +
+				"A pipeline signs in with a JWT instead: set jwt in the provider block.",
 		},
 		{
 			name:    "expired",

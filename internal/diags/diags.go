@@ -133,6 +133,8 @@ func describe(c *call, action string, err error, now time.Time) (string, string)
 		addrErr   *wardenclient.AddressError
 		nsErr     *wardenclient.NamespaceError
 		relErr    *wardenclient.RelativeNamespaceError
+		authNSErr *wardenclient.AuthNamespaceError
+		jwtErr    *wardenclient.JWTError
 		envErr    *wardenclient.EnvironmentError
 		tlsErr    *wardenclient.SignInTLSError
 		proofErr  *api.ProofError
@@ -147,6 +149,13 @@ func describe(c *call, action string, err error, now time.Time) (string, string)
 	switch {
 	case errors.As(err, &sessErr):
 		return describeSession(sessErr, now)
+	// Before the api's *ProofError and Connect's error, which wrap it when an
+	// attempt was not sent.
+	case errors.As(err, &jwtErr):
+		return describeJWT(jwtErr, action, now)
+	// Before the *NamespaceError it may wrap.
+	case errors.As(err, &authNSErr):
+		return describeAuthNamespace(authNSErr)
 	case errors.As(err, &noRole):
 		return describeNoRole(noRole)
 	case errors.As(err, &connErr):
@@ -183,11 +192,16 @@ func describe(c *call, action string, err error, now time.Time) (string, string)
 		return "The session's key was not accepted", withLead(action, keyRefused(signInCmd))
 	}
 	if errors.As(err, &redirErr) {
-		return "Warden redirected the request", lead(action) + redirected(redirErr)
+		return "Warden redirected the request", lead(action) + redirected(redirErr, c != nil && isJWT(c.signIn))
 	}
 	if errors.As(err, &respErr) {
 		method, path := respErr.HTTPMethod, requestPath(respErr.URL)
 		msgs := serverMessages(respErr)
+		if c != nil && isJWT(c.signIn) {
+			if summary, detail, ok := describeResponseJWT(c, action, respErr); ok {
+				return summary, detail
+			}
+		}
 		switch respErr.StatusCode {
 		case 401:
 			detail := lead(action) + "Warden did not accept the session: " + msgs + "."
@@ -199,6 +213,9 @@ func describe(c *call, action string, err error, now time.Time) (string, string)
 			refused := "the request was refused"
 			if c != nil && c.role != "" {
 				refused = fmt.Sprintf("role %q may not %s %s", c.role, method, path)
+				if !respErr.RawError && roleRefused(c.role, msgs) {
+					return "Role not granted", fmt.Sprintf("%s%s.\n\n%s", lead(action), refused, msgs)
+				}
 			}
 			return "Refused", fmt.Sprintf("%s%s. Check the role's policy.\n\n%s", lead(action), refused, msgs)
 		case 404:
@@ -229,7 +246,8 @@ func describeSession(e *wardenclient.SessionError, now time.Time) (string, strin
 	switch e.Kind {
 	case wardenclient.SessionMissing:
 		return "No warden login session", fmt.Sprintf("No session for %s, namespace %s or a parent namespace, in %s. "+
-			"Sign in, then run Terraform again (add -path=… if your auth mount is not %s):\n\n    %s",
+			"Sign in, then run Terraform again (add -path=… if your auth mount is not %s):\n\n    %s\n\n"+
+			"A pipeline signs in with a JWT instead: set jwt in the provider block.",
 			s.Addr, displayNamespace(s.Namespace), s.Dir, defaultMount, SignInCommand(s.Addr, s.Namespace, ""))
 	case wardenclient.SessionExpired:
 		return "The warden login session has expired", fmt.Sprintf("The session for %s expired at %s (%s ago). "+
@@ -250,6 +268,10 @@ func describeSession(e *wardenclient.SessionError, now time.Time) (string, strin
 }
 
 func describeNoRole(e *wardenclient.NoRoleError) (string, string) {
+	if e.Method == "jwt" {
+		return "No Warden role", "No role is set: not in the provider block, nor in WARDEN_ROLE. A JWT carries no role " +
+			"of its own. Set the one a group grants this pipeline:\n\n    provider \"warden\" { role = \"infra-pipeline\" }"
+	}
 	nowhere := "not in the provider block, nor in WARDEN_ROLE"
 	if e.Method == "session" {
 		nowhere = "not in the provider block, not in WARDEN_ROLE, and the session has none"
@@ -265,6 +287,13 @@ func describeConnect(e *wardenclient.ConnectError, action string, now time.Time)
 	addr := e.SignIn.Address
 	signIn := sessionCommand(e.SignIn)
 	roleUse := RoleUseCommand(addr, e.SignIn.Credential.Namespace)
+	credential := "session"
+	if isJWT(e.SignIn) {
+		credential = "JWT"
+		if summary, detail, ok := describeConnectJWT(e, now); ok {
+			return summary, detail
+		}
+	}
 
 	switch e.Kind {
 	case wardenclient.ConnectUnreachable:
@@ -305,11 +334,12 @@ func describeConnect(e *wardenclient.ConnectError, action string, now time.Time)
 			addr, e.Step, serverMessagesOf(e.Err))
 	case wardenclient.ConnectRoleNotGranted:
 		return "Role not granted", fmt.Sprintf("Role %q isn't granted to %s in namespace %s. See the roles you can "+
-			"use:\n\n    %s", e.Role, principal(e.Principal), displayNamespace(e.CredentialNamespace), roleUse)
+			"use:\n\n    %s", e.Role, principal(e.SignIn, e.Principal), displayNamespace(e.CredentialNamespace), roleUse)
 	case wardenclient.ConnectRoleUndecided:
 		return "Warden could not decide on the role", fmt.Sprintf("Role %q isn't granted to %s in namespace %s, but "+
-			"an auth mount could not decide on this session and may grant it. Try again; if it lasts, an operator "+
-			"checks that namespace's auth mounts.", e.Role, principal(e.Principal), displayNamespace(e.CredentialNamespace))
+			"an auth mount could not decide on this %s and may grant it. Try again; if it lasts, an operator "+
+			"checks that namespace's auth mounts.", e.Role, principal(e.SignIn, e.Principal),
+			displayNamespace(e.CredentialNamespace), credential)
 	case wardenclient.ConnectRoleNotListed:
 		can := "no role is granted to it here"
 		if len(e.Roles) > 0 {
@@ -351,7 +381,11 @@ func keyRefused(signIn string) string {
 		signIn + " -force"
 }
 
-func redirected(e *api.RedirectError) string {
+func redirected(e *api.RedirectError, jwt bool) string {
+	credential := "your ticket"
+	if jwt {
+		credential = "the JWT"
+	}
 	from := e.URL
 	if u, err := url.Parse(e.URL); err == nil {
 		from = u.Scheme + "://" + u.Host
@@ -364,8 +398,9 @@ func redirected(e *api.RedirectError) string {
 		}
 	}
 	return fmt.Sprintf("%s answered %d, pointing to %s. It is a standby that could not forward the request, or a "+
-		"proxy in front of Warden. The provider never follows a redirect: it would carry your ticket to another "+
-		"address. Set address to the active node, or to the load balancer in front of the cluster.", from, e.StatusCode, to)
+		"proxy in front of Warden. The provider never follows a redirect: it would carry %s to another "+
+		"address. Set address to the active node, or to the load balancer in front of the cluster.",
+		from, e.StatusCode, to, credential)
 }
 
 // sessionCommand is the command that signs in again with info's session;
@@ -453,11 +488,16 @@ func failed(action string) string {
 	return action + " failed"
 }
 
-func principal(p string) string {
-	if p == "" {
-		return "this session"
+// principal names whose role is refused: p, or the credential when Warden
+// did not say.
+func principal(info wardenclient.SignInInfo, p string) string {
+	switch {
+	case p != "":
+		return p
+	case isJWT(info):
+		return "this JWT"
 	}
-	return p
+	return "this session"
 }
 
 // displayNamespace names a namespace in a message: "root" for "".
