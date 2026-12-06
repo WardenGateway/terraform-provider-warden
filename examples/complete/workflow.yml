@@ -1,0 +1,27 @@
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write # lets the job request its ID token
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    environment: production # the pipeline's entity claims this environment's jobs
+    env:
+      WARDEN_ADDR: https://warden.example.com
+      WARDEN_ROLE: infra-pipeline
+      # The provider requests the job's ID token for this audience, one of the
+      # github mount's bound_audiences, and a new one before each expires.
+      WARDEN_ACTIONS_ID_TOKEN_AUDIENCE: warden
+      TF_VAR_in_pipeline: "true"
+      # Secrets of the production environment.
+      TF_VAR_github_app_private_key: ${{ secrets.ACME_APP_PRIVATE_KEY }}
+      TF_VAR_cluster_token_reviewer_jwt: ${{ secrets.CLUSTER_TOKEN_REVIEWER_JWT }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+      - run: terraform init
+      - run: terraform apply -auto-approve

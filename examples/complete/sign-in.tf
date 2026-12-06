@@ -51,11 +51,11 @@ resource "warden_auth_cert" "builders" {
 }
 
 # The cluster's agents, with their service account token. Warden reviews
-# each token with the reviewer's, as Warden recommends: only the reviewer's
-# service account is bound to system:auth-delegator, not the agents'. Change
-# token_reviewer_jwt_wo_version when the reviewer's token is rotated. An
-# agent's native identity is its service account, as
-# system:serviceaccount:<namespace>:<name>.
+# each token with the reviewer's: an agent's token can then be for Warden
+# alone, useless on the cluster, and only the reviewer's service account is
+# bound to system:auth-delegator. Change token_reviewer_jwt_wo_version when
+# the reviewer's token is rotated. An agent's native identity is its service
+# account, as system:serviceaccount:<namespace>:<name>.
 resource "warden_auth_kubernetes" "cluster" {
   namespace                     = warden_namespace.team.path
   path                          = "k8s"

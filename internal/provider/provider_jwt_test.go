@@ -489,6 +489,15 @@ func TestAccProviderJWT_Examples(t *testing.T) {
 	}
 }
 
+// withEnv is a step's PreConfig that sets env, for that step and the next ones.
+func withEnv(t *testing.T, env map[string]string) func() {
+	return func() {
+		for k, v := range env {
+			t.Setenv(k, v)
+		}
+	}
+}
+
 // The guide's GitHub Actions example, as the guide says to run it: a person
 // runs the first apply, and the pipeline the next one, on the same state. The
 // copy's mount takes the test's key, and its sponsor is the dev server's own
@@ -514,13 +523,6 @@ func TestAccProviderJWT_GitHubActionsExample(t *testing.T) {
 	maps.Copy(job, map[string]string{
 		"WARDEN_SESSION_DIR": acctest.EmptySessionDir(t), "WARDEN_ROLE": "infra-pipeline", actionsAudience: "warden",
 	})
-	as := func(env map[string]string) func() {
-		return func() {
-			for k, v := range env {
-				t.Setenv(k, v)
-			}
-		}
-	}
 	inPipeline := config.Variables{"in_pipeline": config.BoolVariable(true)}
 
 	resource.Test(t, resource.TestCase{
@@ -532,7 +534,7 @@ func TestAccProviderJWT_GitHubActionsExample(t *testing.T) {
 				ConfigStateChecks: []statecheck.StateCheck{expect("credential", knownvalue.StringExact("ticket"))},
 			},
 			{
-				PreConfig:       as(job),
+				PreConfig:       withEnv(t, job),
 				Config:          example + policyByPipeline,
 				ConfigVariables: inPipeline,
 				// The pipeline adds its policy, and changes nothing of what
@@ -551,7 +553,7 @@ func TestAccProviderJWT_GitHubActionsExample(t *testing.T) {
 			},
 			// A person again, who destroys it: the pipeline would cut its own
 			// access half-way.
-			{PreConfig: as(person), Config: example},
+			{PreConfig: withEnv(t, person), Config: example},
 		},
 	})
 }
