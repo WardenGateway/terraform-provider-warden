@@ -27,6 +27,8 @@ const (
 	StepHealth = "sys/health"
 	StepSelf   = "sys/introspect/self"
 	StepRoles  = "sys/introspect/roles"
+	// StepIdentityConfig is sent only when the steps before it refused a JWT.
+	StepIdentityConfig = "sys/identity/config"
 )
 
 // SignInInfo is how the provider signed in: what a message needs to name the
@@ -47,7 +49,8 @@ type SignInInfo struct {
 // of Configure after New. It attaches signIn's credential, resolves the role
 // (roleAttr, then WARDEN_ROLE, then the credential's), then asks the server
 // whether it is ready and new enough, who the credential is, and whether the
-// role is granted. Those requests share one deadline (ConnectTimeout).
+// role is granted. A JWT that is refused there is confirmed on a management
+// path. Those requests share one deadline (ConnectTimeout).
 //
 // Connect takes b over: it sets the role on b.Client, which nothing changes
 // after. The warnings are for the person running Terraform. Its errors are
@@ -84,6 +87,10 @@ func Connect(ctx context.Context, b *Base, signIn SignIn, roleAttr string) (*Dat
 	}
 	warnings := append(slices.Clip(cred.Warnings), healthWarnings...)
 	caller, err := c.caller(ctx)
+	var refused *ConnectError
+	if info.Method == "jwt" && errors.As(err, &refused) {
+		caller, err = c.confirm(ctx, caller, refused)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -143,43 +150,15 @@ func (c *connect) health(ctx context.Context) (string, []Warning, error) {
 
 // caller asks who the credential is and whether the role is granted (step
 // 7), and falls back to the role list when the namespace's policy refuses
-// that (step 8).
+// that (step 8). Beside an error, the Caller is what is known of it all the
+// same, for confirm.
 func (c *connect) caller(ctx context.Context) (Caller, error) {
 	self, err := c.client.Sys().IntrospectSelfWithContext(ctx)
 	if err != nil {
 		if isForbidden(err) {
 			return c.fallback(ctx)
 		}
-		return Caller{}, c.requestError(StepSelf, err)
-	}
-
-	switch {
-	case self.Role == nil:
-		// A build that doesn't answer for the role: each request under it is
-		// still checked when it is sent.
-		tflog.Warn(ctx, "Warden did not say whether the role is granted", map[string]any{"role": c.role})
-	case !self.Role.Granted:
-		kind := ConnectRoleNotGranted
-		if self.Role.Undecided {
-			kind = ConnectRoleUndecided
-		}
-		e := c.fail(kind, StepSelf, nil)
-		e.Role = c.role
-		e.Principal = self.Principal
-		e.CredentialNamespace = session.NormalizeNamespace(self.Namespace)
-		return Caller{}, e
-	}
-
-	// The server's expiry wins when it is the earlier one. A credential
-	// replaced during the run has no floor.
-	cred := c.info.Credential
-	if !cred.SkipFloor && !self.ExpiresAt.IsZero() && (cred.ExpiresAt.IsZero() || self.ExpiresAt.Before(cred.ExpiresAt)) {
-		if left := time.Until(self.ExpiresAt); left < ExpiryFloor {
-			e := c.fail(ConnectUnderFloor, StepSelf, nil)
-			e.ExpiresAt = self.ExpiresAt
-			e.Left = left
-			return Caller{}, e
-		}
+		return c.signInCaller(), c.requestError(StepSelf, err)
 	}
 
 	caller := Caller{
@@ -200,7 +179,47 @@ func (c *connect) caller(ctx context.Context) (Caller, error) {
 			Governed: self.Entity.Governed,
 		}
 	}
+
+	switch {
+	case self.Role == nil:
+		// A build that doesn't answer for the role: each request under it is
+		// still checked when it is sent.
+		tflog.Warn(ctx, "Warden did not say whether the role is granted", map[string]any{"role": c.role})
+	case !self.Role.Granted:
+		kind := ConnectRoleNotGranted
+		if self.Role.Undecided {
+			kind = ConnectRoleUndecided
+		}
+		e := c.fail(kind, StepSelf, nil)
+		e.Role = c.role
+		e.Principal = caller.Principal
+		e.CredentialNamespace = caller.Namespace
+		return caller, e
+	}
+
+	// The server's expiry wins when it is the earlier one. A credential
+	// replaced during the run has no floor.
+	cred := c.info.Credential
+	if !cred.SkipFloor && !self.ExpiresAt.IsZero() && (cred.ExpiresAt.IsZero() || self.ExpiresAt.Before(cred.ExpiresAt)) {
+		if left := time.Until(self.ExpiresAt); left < ExpiryFloor {
+			e := c.fail(ConnectUnderFloor, StepSelf, nil)
+			e.ExpiresAt = self.ExpiresAt
+			e.Left = left
+			return caller, e
+		}
+	}
 	return caller, nil
+}
+
+// signInCaller is the caller as the sign-in knows it, when the server did
+// not say who it is.
+func (c *connect) signInCaller() Caller {
+	return Caller{
+		Credential: c.info.Credential.Type,
+		Namespace:  c.info.Credential.Namespace,
+		ExpiresAt:  c.info.Credential.ExpiresAt,
+		KeyBound:   c.info.Credential.KeyBound,
+	}
 }
 
 // fallback checks the role in the list of the roles the credential can use,
@@ -210,12 +229,7 @@ func (c *connect) caller(ctx context.Context) (Caller, error) {
 // read on a copy without one; the shared client keeps its role. The caller is
 // then known only from the sign-in.
 func (c *connect) fallback(ctx context.Context) (Caller, error) {
-	caller := Caller{
-		Credential: c.info.Credential.Type,
-		Namespace:  c.info.Credential.Namespace,
-		ExpiresAt:  c.info.Credential.ExpiresAt,
-		KeyBound:   c.info.Credential.KeyBound,
-	}
+	caller := c.signInCaller()
 	tflog.Info(ctx, "sys/introspect/self was refused (403): checking the role in the role list", map[string]any{"role": c.role})
 
 	roles, err := c.roles(ctx)
@@ -227,12 +241,12 @@ func (c *connect) fallback(ctx context.Context) (Caller, error) {
 			"each request under it is checked when it is sent", map[string]any{"role": c.role})
 		return caller, nil
 	case err != nil:
-		return Caller{}, c.requestError(StepRoles, err)
+		return caller, c.requestError(StepRoles, err)
 	case !slices.Contains(roles, c.role):
 		e := c.fail(ConnectRoleNotListed, StepRoles, nil)
 		e.Role = c.role
 		e.Roles = roles
-		return Caller{}, e
+		return caller, e
 	}
 	return caller, nil
 }
@@ -390,13 +404,33 @@ const (
 	ConnectUnderFloor
 	// ConnectFailed: any other error; Err says what.
 	ConnectFailed
+
+	// The rest are a JWT's. Each is about the namespace that checks it,
+	// SignIn.Credential.Namespace.
+
+	// ConnectNoAutoAuthPath: the namespace sets no auto_auth_path, so no auth
+	// mount checks the JWT.
+	ConnectNoAutoAuthPath
+	// ConnectAuthMountGone: the mount its auto_auth_path named is gone, or was
+	// enabled again as another.
+	ConnectAuthMountGone
+	// ConnectHumanMount: the mount its auto_auth_path names admits people.
+	ConnectHumanMount
+	// ConnectOtherCredential: the mount its auto_auth_path names takes another
+	// credential, such as a certificate.
+	ConnectOtherCredential
+	// ConnectNoDecision: no auth mount could decide on the JWT: one is not
+	// configured, or can't reach what verifies tokens. Warden answered 503,
+	// after the retries.
+	ConnectNoDecision
 )
 
 // ConnectError is what stopped Connect after the sign-in. diags turns it into
 // the message.
 type ConnectError struct {
 	Kind ConnectErrorKind
-	// Step is the request that answered: StepHealth, StepSelf or StepRoles.
+	// Step is the request that answered: StepHealth, StepSelf, StepRoles or
+	// StepIdentityConfig.
 	Step string
 	// SignIn is how the provider signed in, for the way to sign in again.
 	SignIn SignInInfo
@@ -419,7 +453,8 @@ type ConnectError struct {
 	ExpiresAt time.Time
 	Left      time.Duration
 
-	// Err is the api's error, when there is one.
+	// Err is the api's error, when there is one. When Step is
+	// StepIdentityConfig it holds Warden's reason, for a role not granted too.
 	Err error
 }
 
@@ -461,6 +496,10 @@ func (e *ConnectError) Error() string {
 	case ConnectUnderFloor:
 		msg = fmt.Sprintf("the credential expires in %s, at %s; the provider needs %s",
 			e.Left.Round(time.Second), e.ExpiresAt.Format(time.RFC3339), ExpiryFloor)
+	case ConnectNoDecision:
+		msg = fmt.Sprintf("no auth mount of namespace %s could check the JWT", displayNamespace(e.SignIn.Credential.Namespace))
+	case ConnectNoAutoAuthPath, ConnectAuthMountGone, ConnectHumanMount, ConnectOtherCredential:
+		msg = fmt.Sprintf("namespace %s does not admit the JWT", displayNamespace(e.SignIn.Credential.Namespace))
 	default:
 		msg = "checking Warden at " + where + " failed"
 	}
