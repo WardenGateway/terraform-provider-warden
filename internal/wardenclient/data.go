@@ -21,7 +21,7 @@ type Data struct {
 // Caller is who the provider acts as, as sys/introspect/self answered in
 // Configure.
 type Caller struct {
-	// Credential is "ticket"; later "certificate", "jwt".
+	// Credential is "ticket" or "jwt"; later "certificate".
 	Credential string
 	// Namespace is the credential's, where its roles are granted: normalized,
 	// "" for the root. It is absolute, unlike a resource's namespace.

@@ -32,7 +32,7 @@ const (
 // SignInInfo is how the provider signed in: what a message needs to name the
 // credential and the way to sign in again.
 type SignInInfo struct {
-	// Method is the sign-in's: "session".
+	// Method is the sign-in's: "session" or "jwt".
 	Method string
 	// Address and Namespace are the provider's. Namespace is normalized, ""
 	// for the root.
@@ -78,10 +78,11 @@ func Connect(ctx context.Context, b *Base, signIn SignIn, roleAttr string) (*Dat
 	ctx, cancel := context.WithTimeout(ctx, b.connectTimeout)
 	defer cancel()
 
-	version, warnings, err := c.health(ctx)
+	version, healthWarnings, err := c.health(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
+	warnings := append(slices.Clip(cred.Warnings), healthWarnings...)
 	caller, err := c.caller(ctx)
 	if err != nil {
 		return nil, nil, err
@@ -169,8 +170,10 @@ func (c *connect) caller(ctx context.Context) (Caller, error) {
 		return Caller{}, e
 	}
 
-	// The server's expiry wins when it is the earlier one.
-	if !self.ExpiresAt.IsZero() && (c.info.Credential.ExpiresAt.IsZero() || self.ExpiresAt.Before(c.info.Credential.ExpiresAt)) {
+	// The server's expiry wins when it is the earlier one. A credential
+	// replaced during the run has no floor.
+	cred := c.info.Credential
+	if !cred.SkipFloor && !self.ExpiresAt.IsZero() && (cred.ExpiresAt.IsZero() || self.ExpiresAt.Before(cred.ExpiresAt)) {
 		if left := time.Until(self.ExpiresAt); left < ExpiryFloor {
 			e := c.fail(ConnectUnderFloor, StepSelf, nil)
 			e.ExpiresAt = self.ExpiresAt

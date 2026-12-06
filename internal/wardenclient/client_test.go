@@ -204,6 +204,74 @@ func TestNew_InsecureTransportWarnings(t *testing.T) {
 	}
 }
 
+// New's two transport warnings name what a reader of the traffic would get:
+// a bearer JWT works for whoever reads it, unlike a key-bound ticket.
+func TestNew_WarningsNameTheCredential(t *testing.T) {
+	tests := []struct {
+		name   string
+		signIn wardenclient.SignIn
+		want   []string
+	}{
+		{
+			name:   "session",
+			signIn: wardenclient.NewSessionSignIn(),
+			want: []string{
+				"the host that receives the session's ticket,",
+				"The session's ticket travels unencrypted to http://warden.example.com. Use an https address.",
+			},
+		},
+		{
+			name:   "jwt",
+			signIn: wardenclient.NewJWTSignIn(wardenclient.JWTConfig{}),
+			want: []string{
+				"the host that receives the JWT,",
+				"The JWT travels unencrypted to http://warden.example.com. Whoever reads it can use it until it expires. Use an https address.",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cleanEnv(t)
+			t.Setenv(api.EnvWardenSRVLookup, "true")
+
+			b, err := wardenclient.New(wardenclient.Settings{Address: "http://warden.example.com"}, tt.signIn)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			if len(b.Warnings) != len(tt.want) {
+				t.Fatalf("warnings = %+v, want %d", b.Warnings, len(tt.want))
+			}
+			for i, want := range tt.want {
+				if !strings.Contains(b.Warnings[i].Detail, want) {
+					t.Errorf("warning %d = %q, want it to hold %q", i, b.Warnings[i].Detail, want)
+				}
+			}
+		})
+	}
+}
+
+// Warden refuses X-Warden-Auth-Namespace beside a ticket: the session names
+// its own namespace.
+func TestNew_SessionSendsNoAuthNamespace(t *testing.T) {
+	f, signIn, expires := signedIn(t, "team-a", "deployer")
+	f.answer(selfPath, http.StatusOK, self("team-a", granted("deployer"), expires))
+	cleanEnv(t)
+	t.Setenv(api.EnvWardenAuthNamespace, "team-a")
+
+	if _, _, err := connectKeepEnv(t, f, "team-a", signIn, ""); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	seen := f.seen()
+	if len(seen) == 0 {
+		t.Fatal("no request sent")
+	}
+	for _, r := range seen {
+		if r.authNamespace != "" || r.bearer != "" {
+			t.Errorf("%s: auth namespace %q, bearer %q, want neither", r.path, r.authNamespace, r.bearer)
+		}
+	}
+}
+
 func TestNew_EnvironmentErrorNamesTheVariable(t *testing.T) {
 	cleanEnv(t)
 	t.Setenv(api.EnvWardenSkipVerify, "maybe")

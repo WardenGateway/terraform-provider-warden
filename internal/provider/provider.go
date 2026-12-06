@@ -117,7 +117,7 @@ func (p *WardenProvider) Configure(ctx context.Context, req provider.ConfigureRe
 		return
 	}
 	addWarnings(&resp.Diagnostics, base.Warnings)
-	addWarnings(&resp.Diagnostics, wardenclient.IgnoredVariables())
+	addWarnings(&resp.Diagnostics, wardenclient.IgnoredVariables(signIn))
 
 	data, warnings, err := wardenclient.Connect(ctx, base, signIn, cfg.Role.ValueString())
 	if err != nil {

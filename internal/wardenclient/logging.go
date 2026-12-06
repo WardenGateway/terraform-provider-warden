@@ -13,10 +13,11 @@ import (
 
 // loggedHeaders are the only request headers ever logged. The list is an
 // allow-list: a header added later is not logged until it is added here, so
-// the ticket (X-Warden-Token), the proof (DPoP) and any Authorization stay out
-// of the log at every level.
+// the ticket (X-Warden-Token), the proof (DPoP) and the JWT (Authorization)
+// stay out of the log at every level.
 var loggedHeaders = []struct{ header, field string }{
 	{api.NamespaceHeaderName, "namespace"},
+	{api.AuthNamespaceHeaderName, "auth_namespace"},
 	{api.RoleHeaderName, "role"},
 	{api.RequestHeaderName, "request_id"},
 }
