@@ -28,9 +28,9 @@ output "who" {
 
 ### Read-Only
 
-- `credential` (String) The credential the provider presents: `ticket`, a `warden login` session's.
+- `credential` (String) The credential the provider presents: `ticket`, a `warden login` session's, or `jwt`.
 - `entity` (Attributes) The entity that claims the native identity. Null when none does, or when Warden did not say. (see [below for nested schema](#nestedatt--entity))
-- `expires_at` (String) When the credential expires, in RFC 3339 and UTC: `2026-12-03T18:00:00Z`. Null for a credential with no expiry.
+- `expires_at` (String) When the credential expires, in RFC 3339 and UTC: `2026-12-03T18:00:00Z`. Null for a JWT, which the provider may replace during a run.
 - `key_bound` (Boolean) Whether each request must prove the credential's key.
 - `kind` (String) `human` or `agent`. Null when Warden did not say.
 - `namespace` (String) The credential's namespace, where its roles are granted, named from the root: `team-a`, or `/` for the root, as `warden_entity`'s `sponsor.namespace` takes it. It may be a parent of the provider's namespace. It is absolute, unlike a resource's `namespace`, which is relative to the provider's: passing it to a resource would nest it.

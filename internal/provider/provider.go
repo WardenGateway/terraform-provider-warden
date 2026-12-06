@@ -8,6 +8,7 @@ import (
 
 	"github.com/WardenGateway/terraform-provider-warden/internal/diags"
 	"github.com/WardenGateway/terraform-provider-warden/internal/wardenclient"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -15,6 +16,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 var _ provider.Provider = &WardenProvider{}
@@ -39,9 +42,11 @@ func New(version string) func() provider.Provider {
 
 // providerModel is the provider block.
 type providerModel struct {
-	Address   types.String `tfsdk:"address"`
-	Namespace types.String `tfsdk:"namespace"`
-	Role      types.String `tfsdk:"role"`
+	Address       types.String `tfsdk:"address"`
+	Namespace     types.String `tfsdk:"namespace"`
+	Role          types.String `tfsdk:"role"`
+	JWT           types.Object `tfsdk:"jwt"`
+	AuthNamespace types.String `tfsdk:"auth_namespace"`
 }
 
 func (p *WardenProvider) Metadata(_ context.Context, _ provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -52,12 +57,16 @@ func (p *WardenProvider) Metadata(_ context.Context, _ provider.MetadataRequest,
 func (p *WardenProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Manage [Warden](https://github.com/stephnangue/warden).\n\n" +
-			"The provider signs in with your `warden login` session: run `warden login` for the address and " +
-			"namespace below, then run Terraform. It reads the session again each time Terraform configures it, " +
-			"and needs it to have at least 5 minutes left.\n\n" +
-			"`WARDEN_TOKEN`, `WARDEN_CLIENT_CERT` and `WARDEN_AUTH_NAMESPACE` are not used: the provider warns " +
-			"when they are set. `WARDEN_CACERT`, `WARDEN_CAPATH`, `WARDEN_TLS_SERVER_NAME`, `WARDEN_SKIP_VERIFY`, " +
-			"`WARDEN_MAX_RETRIES` and `WARDEN_CLIENT_TIMEOUT` are, as the `warden` CLI reads them.",
+			"The provider signs in as a person or as a pipeline:\n\n" +
+			"- **A person** runs `warden login` for the address and namespace below, then Terraform. The provider " +
+			"uses that session. It reads it again each time Terraform configures the provider, and needs it to " +
+			"have at least 5 minutes left.\n" +
+			"- **A pipeline** sets `jwt`, and the provider presents its JWT.\n\n" +
+			"The provider block alone chooses between them: a variable in the environment never does. " +
+			"`WARDEN_TOKEN` and `WARDEN_AUTH_NAMESPACE` are read with `jwt` only, and `WARDEN_CLIENT_CERT` never: " +
+			"the provider warns when one is set and not used. `WARDEN_CACERT`, `WARDEN_CAPATH`, " +
+			"`WARDEN_TLS_SERVER_NAME`, `WARDEN_SKIP_VERIFY`, `WARDEN_MAX_RETRIES` and `WARDEN_CLIENT_TIMEOUT` are " +
+			"read as the `warden` CLI reads them.",
 		Attributes: map[string]schema.Attribute{
 			"address": schema.StringAttribute{
 				MarkdownDescription: "Warden's address, such as `https://warden.example.com`. Defaults to " +
@@ -72,7 +81,16 @@ func (p *WardenProvider) Schema(_ context.Context, _ provider.SchemaRequest, res
 			},
 			"role": schema.StringAttribute{
 				MarkdownDescription: "The role every request is sent under. Defaults to `WARDEN_ROLE`, then the " +
-					"role of your `warden login` session. The provider stops when it is not granted.",
+					"role of your `warden login` session. Required with `jwt`: a JWT has no role of its own. The " +
+					"provider stops when it is not granted.",
+				Optional: true,
+			},
+			"jwt": jwtAttribute(),
+			"auth_namespace": schema.StringAttribute{
+				MarkdownDescription: "The namespace that checks the JWT and grants its role: the provider's " +
+					"namespace or one of its parents, named from the root. Its `auto_auth_path` names the auth mount " +
+					"that admits the JWT. Defaults to `WARDEN_AUTH_NAMESPACE`, then the provider's namespace; `\"\"` " +
+					"and `\"/\"` name the root. Not used without `jwt`: a session names its own namespace.",
 				Optional: true,
 			},
 		},
@@ -81,17 +99,33 @@ func (p *WardenProvider) Schema(_ context.Context, _ provider.SchemaRequest, res
 
 // Configure signs in and checks the server, the caller and the role, then
 // gives every resource and data source the result. Each phase of a run
-// configures the provider again, in a new process, and reads the session
-// again: a warden login between plan and apply is used.
+// configures the provider again, in a new process, and reads the session or
+// the JWT again: a warden login between plan and apply is used.
 func (p *WardenProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
 	var cfg providerModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	for name, v := range map[string]types.String{"address": cfg.Address, "namespace": cfg.Namespace, "role": cfg.Role} {
-		if v.IsUnknown() {
-			resp.Diagnostics.AddAttributeError(path.Root(name), "Unknown provider "+name,
+	var jwt jwtModel
+	if !cfg.JWT.IsNull() && !cfg.JWT.IsUnknown() {
+		resp.Diagnostics.Append(cfg.JWT.As(ctx, &jwt, basetypes.ObjectAsOptions{})...)
+	}
+	for _, a := range []struct {
+		at    path.Path
+		value attr.Value
+	}{
+		{path.Root("address"), cfg.Address},
+		{path.Root("namespace"), cfg.Namespace},
+		{path.Root("role"), cfg.Role},
+		{path.Root("jwt"), cfg.JWT},
+		{path.Root("jwt").AtName("token_file"), jwt.TokenFile},
+		{path.Root("jwt").AtName("token_env"), jwt.TokenEnv},
+		{path.Root("auth_namespace"), cfg.AuthNamespace},
+	} {
+		if a.value.IsUnknown() {
+			name := a.at.String()
+			resp.Diagnostics.AddAttributeError(a.at, "Unknown provider "+name,
 				"The provider's "+name+" depends on a value known only after apply, and the provider signs in "+
 					"before any resource exists. Set it to a value known now: a literal, a variable, or a data "+
 					"source's attribute.")
@@ -109,7 +143,7 @@ func (p *WardenProvider) Configure(ctx context.Context, req provider.ConfigureRe
 		ns := cfg.Namespace.ValueString()
 		settings.Namespace = &ns
 	}
-	signIn := wardenclient.NewSessionSignIn()
+	signIn := signInFor(ctx, cfg, jwt)
 
 	base, err := wardenclient.New(settings, signIn)
 	if err != nil {
@@ -131,6 +165,25 @@ func (p *WardenProvider) Configure(ctx context.Context, req provider.ConfigureRe
 	resp.EphemeralResourceData = data
 	resp.ActionData = data
 	resp.ListResourceData = data
+}
+
+// signInFor is the sign-in the provider block chooses: the JWT when jwt is
+// set, else the session. The environment is not looked at, and the one never
+// stands in for the other.
+func signInFor(ctx context.Context, cfg providerModel, jwt jwtModel) wardenclient.SignIn {
+	if cfg.JWT.IsNull() {
+		if !cfg.AuthNamespace.IsNull() {
+			// Not a warning: one configuration may serve a pipeline, and a
+			// person whose jwt is null.
+			tflog.Info(ctx, "auth_namespace is not used: jwt is null, and the session names its own namespace")
+		}
+		return wardenclient.NewSessionSignIn()
+	}
+	return wardenclient.NewJWTSignIn(wardenclient.JWTConfig{
+		TokenFile:     jwt.TokenFile.ValueString(),
+		TokenEnv:      jwt.TokenEnv.ValueString(),
+		AuthNamespace: cfg.AuthNamespace.ValueStringPointer(),
+	})
 }
 
 // addWarnings adds the client's warnings, plain text, as diagnostics.
