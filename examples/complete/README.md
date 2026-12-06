@@ -6,10 +6,12 @@ team sets up Warden for team A:
 - a triage agent on the service mesh works GitHub issues through GitHub's
   MCP server, for the employee it acts for, and asks Claude;
 - the api repository's deploy job and the build machines deploy to AWS;
-- a warehouse agent in the cluster reads the warehouse through AWS.
+- a warehouse agent in the cluster reads the warehouse through AWS;
+- a GitHub Actions pipeline applies this configuration, after a person's
+  first apply.
 
 Every agent is registered: an entity of record, sponsored by the platform
-team, claims the identity it signs in with, and Warden refuses an agent no
+team, claims the identity it signs in with, and team A refuses an agent no
 governed entity claims. No agent holds a credential: Warden adds one to
 each call. Warden itself stores only the GitHub App's key and the token it
 reviews the cluster's agents with: it gets Claude and AWS credentials with
@@ -30,11 +32,17 @@ secrets engine in OpenBao or Vault, which this example leaves out.
 | `agents.tf` | The agents of record. |
 | `groups.tf` | The platform team, a group of the root, and the agents' groups. |
 | `access.tf` | Policies and roles. |
+| `pipeline.tf` | What admits the pipeline, in the root: its JWT mount, the root's identity settings, its entity, role, policy and group. |
+| `workflow.yml` | The pipeline. |
 | `outputs.tf` | Who applied it, the subject of each agent's tokens, and the URL of the MCP mount's protected resource document. |
 
 ## Running it
 
-The provider signs in at the root, from `WARDEN_ADDR` and `WARDEN_ROLE`.
+A person runs the first apply, and the pipeline the next ones, from the
+same state: keep it in a remote backend.
+
+The provider signs in at the root, from `WARDEN_ADDR` and `WARDEN_ROLE`: a
+person with their `warden login` session, as `warden-admin`.
 The GitHub App's private key and the cluster's reviewer token are
 ephemeral variables, never in the plan or the state. The reviewer is a
 service account of the cluster bound to `system:auth-delegator`, the only
@@ -48,7 +56,8 @@ terraform apply
 
 Applied as written, it reaches outside Warden:
 
-- the `okta` and `ci` mounts fetch Okta's and GitHub's keys at each write;
+- the `sso`, `okta`, `ci` and `github` mounts fetch Okta's and GitHub's
+  keys at each write;
 - the GitHub spec mints a trial token with the App.
 
 Replace the example's addresses and IDs with yours first, except the
@@ -57,6 +66,29 @@ binds no audience, so Warden accepts an employee's token only when its
 `aud` is the GitHub MCP mount's identifier,
 `https://warden.example.com/v1/team-a/github-mcp`. Okta's authorization
 server must issue its tokens with that audience.
+
+It also writes over the root's identity settings. If yours aren't the
+defaults, copy them to `warden_identity_config.root` in `pipeline.tf` first.
+
+### The pipeline
+
+The pipeline is an agent of record, so it holds no role until a member of
+the platform team accepts it, in the root:
+
+```shell
+warden login -path=sso
+warden identity sponsor accept terraform-runner
+```
+
+Then `workflow.yml`, in the `acme/warden-config` repository, applies each
+push to `main`. The provider requests the job's ID token, and renews it
+during the run. The GitHub App's key and the reviewer token are secrets of
+the repository's `production` environment.
+
+Whoever can run a job in that environment controls Warden, every namespace
+included. Protect it in GitHub: required reviewers, and only `main` may
+deploy to it. Destroy the configuration as a person: the pipeline would cut
+its own access half-way.
 
 ### Claude
 
@@ -140,5 +172,8 @@ key or the dev server's identity provider, and the GitHub spec is an API
 key on the local source. The Claude and AWS specs are applied as written,
 since they reach Anthropic and AWS only when an agent calls. The copy's
 platform team and its `sso` mount are in the test's namespace, above its
-team A. The copy is then destroyed, which checks that the references order
-the creation and the destruction.
+team A, so its pipeline has another sponsor, a group of the root. A
+person's session runs the first apply, and the pipeline the next one, with
+a JWT: it changes objects in the root and in team A. The copy is then
+destroyed, which checks that the references order the creation and the
+destruction.

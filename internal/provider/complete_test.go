@@ -4,14 +4,17 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/WardenGateway/terraform-provider-warden/internal/acctest"
+	"github.com/WardenGateway/terraform-provider-warden/internal/diags"
 	"github.com/hashicorp/terraform-plugin-testing/config"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
@@ -77,6 +80,51 @@ func replaceOnce(t *testing.T, src, old, with string) string {
 	return strings.Replace(src, old, with, 1)
 }
 
+// onlyUpdates checks that a plan updates the resources at these addresses,
+// and changes no other.
+type onlyUpdates []string
+
+func (want onlyUpdates) CheckPlan(_ context.Context, req plancheck.CheckPlanRequest, resp *plancheck.CheckPlanResponse) {
+	var got []string
+	for _, rc := range req.Plan.ResourceChanges {
+		switch {
+		case rc.Change.Actions.NoOp(), rc.Change.Actions.Read():
+		case rc.Change.Actions.Update():
+			got = append(got, rc.Address)
+		default:
+			got = append(got, fmt.Sprintf("%s %v", rc.Address, rc.Change.Actions))
+		}
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
+		resp.Error = fmt.Errorf("the plan changes %v, want updates of %v", got, []string(want))
+	}
+}
+
+// ownRootPipeline claims for the test what the complete example's pipeline.tf
+// creates in the root, which no test owns: it deletes it now, and again when
+// the test ends, however it ends.
+func ownRootPipeline(t *testing.T) {
+	t.Helper()
+	acctest.SkipUnlessAcc(t)
+	// Signed in now: the test's context is canceled before cleanup runs.
+	sys := acctest.Client(t).Sys()
+	deleteAll := func(ctx context.Context) {
+		_, config := sys.ResetIdentityConfigWithContext(ctx)
+		_, group := sys.DeleteGroupWithContext(ctx, "terraform-runners", "static", "", true)
+		_, entity := sys.DeleteEntityWithContext(ctx, "terraform-runner", "", true)
+		_, role := sys.DeleteRoleWithContext(ctx, "infra-pipeline", "")
+		policy := sys.DeletePolicyWithContext(ctx, "manage-everything")
+		mount := sys.DisableAuthWithContext(ctx, "github")
+		for _, err := range []error{config, group, entity, role, policy, mount} {
+			if err != nil && !diags.NotFound(err) {
+				t.Errorf("cleaning up the root: %v", err)
+			}
+		}
+	}
+	deleteAll(t.Context())
+	t.Cleanup(func() { deleteAll(context.WithoutCancel(t.Context())) })
+}
+
 // The complete example: every resource, in one configuration. It is planned
 // as written. Its Okta and GitHub mounts would fetch keys at each config
 // write, and its GitHub spec would mint a trial token: in the copy that is
@@ -86,17 +134,27 @@ func replaceOnce(t *testing.T, src, old, with string) string {
 // agent calls, and Warden refuses one that doesn't say whose identity it
 // federates. The copy's platform team and its sso mount are in the test's
 // namespace, its team-a below it, and its audit log in a temporary
-// directory. Applied, then destroyed, it checks that the references order
-// both.
+// directory. Its pipeline is in the root, as written, with the dev server's
+// own group as its sponsor: a person applies the copy, then the pipeline
+// does, with its job's ID token. Applied, then destroyed, it checks that the
+// references order both.
 func TestAccComplete(t *testing.T) {
 	parent := acctest.Namespace(t)
 	ownOIDCIssuer(t)
 	ownProtectedResource(t)
 	ownSkills(t, "github-issue-triage")
 	ownAuditDevices(t, "audit-log")
+	ownRootPipeline(t)
 	team := parent + "/team-a"
 	logDir := auditLogDir(t)
 	key := jwtKeyFile(t)
+
+	issuer := acctest.NewJWTIssuer(t)
+	pipelineKey := filepath.Join(t.TempDir(), "key.pem")
+	if err := os.WriteFile(pipelineKey, []byte(issuer.PublicKey(t)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const githubKeys = `  jwks_url        = "https://token.actions.githubusercontent.com/.well-known/jwks"` + "\n"
 
 	example := acctest.ExamplePath(t, "complete")
 	offline := offlineCopy(t, example, map[string]func(string) string{
@@ -121,9 +179,11 @@ func TestAccComplete(t *testing.T) {
 			s = replaceOnce(t, s, `  oidc_discovery_url = "https://acme.okta.com/oauth2/default"`+"\n",
 				fmt.Sprintf("  jwt_validation_pubkeys = [file(%q)]\n", key)+
 					`  bound_issuer = "https://acme.okta.com/oauth2/default"`+"\n")
-			return replaceOnce(t, s,
-				`  jwks_url        = "https://token.actions.githubusercontent.com/.well-known/jwks"`+"\n",
-				fmt.Sprintf("  jwt_validation_pubkeys = [file(%q)]\n", key))
+			return replaceOnce(t, s, githubKeys, fmt.Sprintf("  jwt_validation_pubkeys = [file(%q)]\n", key))
+		},
+		"pipeline.tf": func(s string) string {
+			s = replaceOnce(t, s, githubKeys, fmt.Sprintf("  jwt_validation_pubkeys = [file(%q)]\n", pipelineKey))
+			return replaceOnce(t, s, `{ group = warden_group.platform_team.name }`, `{ group = "dev-admins" }`)
 		},
 		"groups.tf": func(s string) string {
 			return replaceOnce(t, s, `resource "warden_group" "platform_team" {`+"\n",
@@ -142,10 +202,30 @@ func TestAccComplete(t *testing.T) {
 		},
 	})
 
+	// What the pipeline applies next: a change in the root and one in team-a.
+	changed := offlineCopy(t, offline, map[string]func(string) string{
+		"server.tf": func(s string) string {
+			return replaceOnce(t, s, `"Triage new GitHub issues for an employee, as the role triage."`, `"By the pipeline."`)
+		},
+		"access.tf": func(s string) string { return replaceOnce(t, s, `"Reads the warehouse."`, `"By the pipeline."`) },
+	})
+
 	vars := config.Variables{
 		"github_app_private_key":     config.StringVariable("example-private-key"),
 		"cluster_token_reviewer_jwt": config.StringVariable("example-reviewer-token"),
 	}
+	pipelineVars := maps.Clone(vars)
+	pipelineVars["in_pipeline"] = config.BoolVariable(true)
+	const subject = "repo:acme@1234/warden-config@5678:environment:production"
+	runner := acctest.NewActionsRunner(t, issuer, 5*time.Minute)
+	runner.SetClaims(map[string]any{
+		"iss": "https://token.actions.githubusercontent.com", "repository": "acme/warden-config", "sub": subject,
+	})
+	person := acctest.Env("WARDEN_SESSION_DIR", "WARDEN_ROLE", actionsAudience)
+	job := maps.Clone(runner.Env)
+	maps.Copy(job, map[string]string{
+		"WARDEN_SESSION_DIR": acctest.EmptySessionDir(t), "WARDEN_ROLE": "infra-pipeline", actionsAudience: "warden",
+	})
 	const url = "https://warden.example.com"
 	mount := "/v1/" + team + "/github-mcp"
 	sys := acctest.Client(t).Sys()
@@ -273,6 +353,24 @@ func TestAccComplete(t *testing.T) {
 					sponsored,
 					logged,
 				),
+			},
+			{
+				PreConfig:                withEnv(t, job),
+				ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+				ConfigDirectory:          config.StaticDirectory(changed),
+				ConfigVariables:          pipelineVars,
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					onlyUpdates{"warden_skill.triage", "warden_role.warehouse"},
+				}},
+				Check: resource.TestCheckOutput("applied_by", subject),
+			},
+			// A person again, who destroys it: the pipeline would cut its own
+			// access half-way.
+			{
+				PreConfig:                withEnv(t, person),
+				ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+				ConfigDirectory:          config.StaticDirectory(changed),
+				ConfigVariables:          vars,
 			},
 		},
 	})

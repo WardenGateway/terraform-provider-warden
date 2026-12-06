@@ -21,13 +21,14 @@ resource "warden_entity" "triage" {
 }
 
 # The api repository's deploy job, by the token GitHub Actions gives a job
-# on its main branch.
+# on its main branch. The name holds the IDs of the owner and the repository,
+# as pipeline.tf says.
 resource "warden_entity" "api_deploy" {
   namespace   = warden_namespace.team.path
   name        = "api-deploy"
   description = "Deploys the api service from its main branch."
   aliases = [
-    { mount = warden_auth_jwt.ci.mount_path, name = "repo:acme/api:ref:refs/heads/main" },
+    { mount = warden_auth_jwt.ci.mount_path, name = "repo:acme@1234/api@9012:ref:refs/heads/main" },
   ]
   sponsor = {
     group     = warden_group.platform_team.name
