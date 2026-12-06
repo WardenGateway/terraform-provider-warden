@@ -205,7 +205,9 @@ func describeConnectJWT(e *wardenclient.ConnectError, now time.Time) (summary, d
 	case wardenclient.ConnectNoDecision:
 		return "No auth mount could check the JWT", fmt.Sprintf("%s answered %s with 503, and again when asked again: "+
 			"%s. The mount is not configured, or could not reach what verifies tokens: the issuer's keys, or a "+
-			"cluster's TokenReview. Run again; if it lasts, an operator checks the mount.",
+			"cluster's TokenReview. Or the cluster refused the TokenReview call: the token that makes it must be "+
+			"valid for the Kubernetes API, and its service account needs system:auth-delegator. Run again; if it "+
+			"lasts, an operator checks the mount, and Warden's log, which has the cause.",
 			addr, e.Step, serverMessagesOf(e.Err)), true
 	case wardenclient.ConnectNotAccepted:
 		var respErr *api.ResponseError

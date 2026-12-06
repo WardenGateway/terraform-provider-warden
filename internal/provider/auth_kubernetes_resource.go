@@ -61,7 +61,8 @@ func NewAuthKubernetesResource() resource.Resource {
 				MarkdownDescription: "A service account token Warden calls TokenReview with. Write-only: it is " +
 					"never in the plan or the state, and it may be an ephemeral value. It is sent on create, and " +
 					"again when `token_reviewer_jwt_wo_version` changes. Left out, each workload's own token " +
-					"reviews itself, and its service account needs `system:auth-delegator`. To remove the token, " +
+					"reviews itself: its service account needs `system:auth-delegator`, and the token must also be " +
+					"valid for the Kubernetes API, which refuses one made only for Warden. To remove the token, " +
 					"remove both arguments.",
 				Optional:  true,
 				WriteOnly: true,
