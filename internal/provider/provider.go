@@ -61,13 +61,7 @@ func (p *WardenProvider) Schema(_ context.Context, _ provider.SchemaRequest, res
 			"- **A person** runs `warden login` for the address and namespace below, then Terraform. The provider " +
 			"uses that session. It reads it again each time Terraform configures the provider, and needs it to " +
 			"have at least 5 minutes left.\n" +
-			"- **A pipeline** sets `jwt`, and the provider presents its JWT.\n\n" +
-			"The provider block alone chooses between them: a variable in the environment never does. " +
-			"`WARDEN_TOKEN`, `WARDEN_ACTIONS_ID_TOKEN_AUDIENCE` and `WARDEN_AUTH_NAMESPACE` are read with `jwt` " +
-			"only, and `WARDEN_CLIENT_CERT` never: the provider warns when one is set and not used. " +
-			"`WARDEN_CACERT`, `WARDEN_CAPATH`, " +
-			"`WARDEN_TLS_SERVER_NAME`, `WARDEN_SKIP_VERIFY`, `WARDEN_MAX_RETRIES` and `WARDEN_CLIENT_TIMEOUT` are " +
-			"read as the `warden` CLI reads them.",
+			"- **A pipeline** sets `jwt`, and the provider presents its JWT. It never uses a session in its place.",
 		Attributes: map[string]schema.Attribute{
 			"address": schema.StringAttribute{
 				MarkdownDescription: "Warden's address, such as `https://warden.example.com`. Defaults to " +

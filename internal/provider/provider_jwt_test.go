@@ -16,10 +16,13 @@ import (
 
 	"github.com/WardenGateway/terraform-provider-warden/internal/acctest"
 	"github.com/WardenGateway/terraform-provider-warden/internal/wardenapi"
+	"github.com/hashicorp/terraform-plugin-testing/config"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/stephnangue/warden/api"
 )
 
@@ -422,4 +425,133 @@ func TestAccProviderJWT_ActionsNotAsked(t *testing.T) {
 			}
 		})
 	}
+}
+
+// signInExample is examples/<path> for the test's Warden and namespace, as
+// the role the test's group grants.
+func signInExample(t *testing.T, path, ns string) string {
+	t.Helper()
+	s := acctest.Example(t, path)
+	s = replaceOnce(t, s, `address   = "https://warden.example.com"`, "")
+	s = replaceOnce(t, s, `namespace = "team-a"`, fmt.Sprintf("namespace = %q", ns))
+	return strings.Replace(s, `role      = "infra-pipeline"`, fmt.Sprintf("role = %q", acctest.JWTRole), 1)
+}
+
+// The provider blocks the docs show, each with its token where the example
+// takes it from.
+func TestAccProviderJWT_Examples(t *testing.T) {
+	acctest.SkipUnlessAcc(t)
+	issuer := acctest.NewJWTIssuer(t)
+	ns := acctest.JWTNamespace(t, issuer)
+	token := issuer.Sign(t, nil)
+	inEnv := func(name string) map[string]string {
+		return map[string]string{name: token, "WARDEN_ROLE": acctest.JWTRole}
+	}
+	tests := []struct {
+		path string
+		env  map[string]string
+		vars config.Variables
+	}{
+		{path: "sign-in/kubernetes/provider.tf"},
+		{path: "sign-in/gitlab/provider.tf", env: inEnv("WARDEN_TOKEN")},
+		{path: "sign-in/hcp-terraform/provider.tf", env: inEnv("TFC_WORKLOAD_IDENTITY_TOKEN")},
+		{
+			path: "sign-in/ci-and-laptop/provider.tf", env: inEnv("WARDEN_TOKEN"),
+			vars: config.Variables{"in_pipeline": config.BoolVariable(true)},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			example := signInExample(t, tt.path, ns)
+			if tt.env == nil {
+				example = replaceOnce(t, example, "/var/run/secrets/tokens/warden", acctest.TokenFile(t, token))
+			}
+			runJWT(t, tt.env, resource.TestStep{
+				Config:            example + callerOnly,
+				ConfigVariables:   tt.vars,
+				ConfigStateChecks: jwtCaller(ns),
+			})
+		})
+	}
+
+	// A person's, with their session.
+	for _, path := range []string{"provider/provider.tf", "sign-in/ci-and-laptop/provider.tf"} {
+		t.Run("a person, "+path, func(t *testing.T) {
+			resource.Test(t, resource.TestCase{
+				PreCheck:                 func() { acctest.PreCheckSession(t) },
+				ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+				Steps: []resource.TestStep{{
+					Config:            signInExample(t, path, ns) + callerOnly,
+					ConfigStateChecks: []statecheck.StateCheck{expect("credential", knownvalue.StringExact("ticket"))},
+				}},
+			})
+		})
+	}
+}
+
+// The guide's GitHub Actions example, as the guide says to run it: a person
+// runs the first apply, and the pipeline the next one, on the same state. The
+// copy's mount takes the test's key, and its sponsor is the dev server's own
+// group, which the test's session is a member of.
+func TestAccProviderJWT_GitHubActionsExample(t *testing.T) {
+	acctest.SkipUnlessAcc(t)
+	issuer := acctest.NewJWTIssuer(t)
+	ns := acctest.Namespace(t)
+	key := filepath.Join(t.TempDir(), "key.pem")
+	if err := os.WriteFile(key, []byte(issuer.PublicKey(t)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	example := signInExample(t, "sign-in/github-actions/main.tf", ns)
+	example = replaceOnce(t, example, `jwks_url        = "https://token.actions.githubusercontent.com/.well-known/jwks"`,
+		fmt.Sprintf("jwt_validation_pubkeys = [file(%q)]", key))
+	example = replaceOnce(t, example, `{ group = "platform-team" }`, `{ group = "dev-admins", namespace = "/" }`)
+	example += callerOnly
+
+	runner := acctest.NewActionsRunner(t, issuer, 5*time.Minute)
+	runner.SetClaims(map[string]any{"iss": "https://token.actions.githubusercontent.com", "repository": "acme/infra"})
+	person := acctest.Env("WARDEN_SESSION_DIR", "WARDEN_ROLE", actionsAudience)
+	job := maps.Clone(runner.Env)
+	maps.Copy(job, map[string]string{
+		"WARDEN_SESSION_DIR": acctest.EmptySessionDir(t), "WARDEN_ROLE": "infra-pipeline", actionsAudience: "warden",
+	})
+	as := func(env map[string]string) func() {
+		return func() {
+			for k, v := range env {
+				t.Setenv(k, v)
+			}
+		}
+	}
+	inPipeline := config.Variables{"in_pipeline": config.BoolVariable(true)}
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { acctest.PreCheckSession(t) },
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config:            example,
+				ConfigStateChecks: []statecheck.StateCheck{expect("credential", knownvalue.StringExact("ticket"))},
+			},
+			{
+				PreConfig:       as(job),
+				Config:          example + policyByPipeline,
+				ConfigVariables: inPipeline,
+				// The pipeline adds its policy, and changes nothing of what
+				// admits it.
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("warden_policy.by_pipeline", plancheck.ResourceActionCreate),
+					plancheck.ExpectResourceAction("warden_entity.pipeline", plancheck.ResourceActionNoop),
+					plancheck.ExpectResourceAction("warden_group.pipelines", plancheck.ResourceActionNoop),
+					plancheck.ExpectResourceAction("warden_auth_jwt.github", plancheck.ResourceActionNoop),
+				}},
+				ConfigStateChecks: []statecheck.StateCheck{
+					expect("credential", knownvalue.StringExact("jwt")),
+					expect("role", knownvalue.StringExact("infra-pipeline")),
+					statecheck.ExpectKnownValue(caller, tfjsonpath.New("entity").AtMapKey("governed"), knownvalue.Bool(true)),
+				},
+			},
+			// A person again, who destroys it: the pipeline would cut its own
+			// access half-way.
+			{PreConfig: as(person), Config: example},
+		},
+	})
 }

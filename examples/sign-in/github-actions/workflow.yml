@@ -1,0 +1,23 @@
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write # lets the job request its ID token
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    environment: production # the entity claims this environment's jobs
+    env:
+      # The provider requests the job's ID token for this audience, one of the
+      # mount's bound_audiences, and a new one before each expires.
+      WARDEN_ACTIONS_ID_TOKEN_AUDIENCE: warden
+      WARDEN_ROLE: infra-pipeline
+      TF_VAR_in_pipeline: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+      - run: terraform init
+      - run: terraform apply -auto-approve

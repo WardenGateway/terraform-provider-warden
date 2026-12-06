@@ -31,7 +31,7 @@ const EnvJWTDir = "WARDEN_ACC_JWT_DIR"
 // What JWTNamespace sets up, and the claims a JWT from JWTIssuer.Sign has.
 const (
 	JWTRole    = "tf-acc"
-	JWTSubject = "repo:acme/infra:environment:production"
+	JWTSubject = "repo:acme@1234/infra@5678:environment:production"
 
 	jwtIssuerURL = "https://ci.example.com"
 	jwtAudience  = "warden"

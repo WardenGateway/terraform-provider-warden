@@ -1,0 +1,13 @@
+apply:
+  image:
+    name: hashicorp/terraform:1.14
+    entrypoint: [""]
+  environment: production
+  id_tokens:
+    WARDEN_TOKEN:
+      aud: warden # one of the mount's bound_audiences
+  script:
+    - terraform init
+    - terraform apply -auto-approve
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
