@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -74,4 +75,24 @@ func TestCallerFrom(t *testing.T) {
 			t.Errorf("model = %+v, want the session's values", m)
 		}
 	})
+}
+
+// A JWT is replaced during the run: no expiry, and no key to prove.
+func TestCallerFrom_JWT(t *testing.T) {
+	m := callerFrom(wardenclient.Caller{Credential: "jwt", Principal: "repo:acme/infra", Kind: "agent", Introspected: true}, "infra-pipeline")
+	if m.Credential.ValueString() != "jwt" || !m.ExpiresAt.IsNull() || m.KeyBound.ValueBool() {
+		t.Errorf("model = %+v, want jwt, no expiry and no key", m)
+	}
+}
+
+// Introspection may have refused a JWT with another status than 403.
+func TestNotIntrospected(t *testing.T) {
+	session := notIntrospected(wardenclient.SignInInfo{Method: "session", Namespace: "team-a"})
+	if !strings.HasPrefix(session, "sys/introspect/self was refused (403) in namespace team-a, so principal") {
+		t.Errorf("session: %s", session)
+	}
+	jwt := notIntrospected(wardenclient.SignInInfo{Method: "jwt", Namespace: "team-a"})
+	if strings.Contains(jwt, "403") || !strings.Contains(jwt, "If the role has a provider_path") {
+		t.Errorf("jwt: %s", jwt)
+	}
 }

@@ -3,17 +3,21 @@
 page_title: "warden Provider"
 description: |-
   Manage Warden https://github.com/stephnangue/warden.
-  The provider signs in with your warden login session: run warden login for the address and namespace below, then run Terraform. It reads the session again each time Terraform configures it, and needs it to have at least 5 minutes left.
-  WARDEN_TOKEN, WARDEN_CLIENT_CERT and WARDEN_AUTH_NAMESPACE are not used: the provider warns when they are set. WARDEN_CACERT, WARDEN_CAPATH, WARDEN_TLS_SERVER_NAME, WARDEN_SKIP_VERIFY, WARDEN_MAX_RETRIES and WARDEN_CLIENT_TIMEOUT are, as the warden CLI reads them.
+  The provider signs in as a person or as a pipeline:
+  A person runs warden login for the address and namespace below, then Terraform. The provider uses that session. It reads it again each time Terraform configures the provider, and needs it to have at least 5 minutes left.A pipeline sets jwt, and the provider presents its JWT.
+  The provider block alone chooses between them: a variable in the environment never does. WARDEN_TOKEN and WARDEN_AUTH_NAMESPACE are read with jwt only, and WARDEN_CLIENT_CERT never: the provider warns when one is set and not used. WARDEN_CACERT, WARDEN_CAPATH, WARDEN_TLS_SERVER_NAME, WARDEN_SKIP_VERIFY, WARDEN_MAX_RETRIES and WARDEN_CLIENT_TIMEOUT are read as the warden CLI reads them.
 ---
 
 # warden Provider
 
 Manage [Warden](https://github.com/stephnangue/warden).
 
-The provider signs in with your `warden login` session: run `warden login` for the address and namespace below, then run Terraform. It reads the session again each time Terraform configures it, and needs it to have at least 5 minutes left.
+The provider signs in as a person or as a pipeline:
 
-`WARDEN_TOKEN`, `WARDEN_CLIENT_CERT` and `WARDEN_AUTH_NAMESPACE` are not used: the provider warns when they are set. `WARDEN_CACERT`, `WARDEN_CAPATH`, `WARDEN_TLS_SERVER_NAME`, `WARDEN_SKIP_VERIFY`, `WARDEN_MAX_RETRIES` and `WARDEN_CLIENT_TIMEOUT` are, as the `warden` CLI reads them.
+- **A person** runs `warden login` for the address and namespace below, then Terraform. The provider uses that session. It reads it again each time Terraform configures the provider, and needs it to have at least 5 minutes left.
+- **A pipeline** sets `jwt`, and the provider presents its JWT.
+
+The provider block alone chooses between them: a variable in the environment never does. `WARDEN_TOKEN` and `WARDEN_AUTH_NAMESPACE` are read with `jwt` only, and `WARDEN_CLIENT_CERT` never: the provider warns when one is set and not used. `WARDEN_CACERT`, `WARDEN_CAPATH`, `WARDEN_TLS_SERVER_NAME`, `WARDEN_SKIP_VERIFY`, `WARDEN_MAX_RETRIES` and `WARDEN_CLIENT_TIMEOUT` are read as the `warden` CLI reads them.
 
 ## Example Usage
 
@@ -33,5 +37,15 @@ provider "warden" {
 ### Optional
 
 - `address` (String) Warden's address, such as `https://warden.example.com`. Defaults to `WARDEN_ADDR`. There is no default address.
+- `auth_namespace` (String) The namespace that checks the JWT and grants its role: the provider's namespace or one of its parents, named from the root. Its `auto_auth_path` names the auth mount that admits the JWT. Defaults to `WARDEN_AUTH_NAMESPACE`, then the provider's namespace; `""` and `"/"` name the root. Not used without `jwt`: a session names its own namespace.
+- `jwt` (Attributes) Sign in with a JWT instead of a `warden login` session: a pipeline's ID token, a Kubernetes service-account token or a JWT-SVID. The provider presents it on every request. `token_file` or `token_env` names where it is. With neither, `jwt = {}`, it is the value of `WARDEN_TOKEN`. (see [below for nested schema](#nestedatt--jwt))
 - `namespace` (String) The namespace the provider works in, such as `team-a`. A resource's `namespace` is relative to it. Defaults to `WARDEN_NAMESPACE`, then the root; `""` and `"/"` name the root. A session of a parent namespace is used when this namespace has none.
-- `role` (String) The role every request is sent under. Defaults to `WARDEN_ROLE`, then the role of your `warden login` session. The provider stops when it is not granted.
+- `role` (String) The role every request is sent under. Defaults to `WARDEN_ROLE`, then the role of your `warden login` session. Required with `jwt`: a JWT has no role of its own. The provider stops when it is not granted.
+
+<a id="nestedatt--jwt"></a>
+### Nested Schema for `jwt`
+
+Optional:
+
+- `token_env` (String) The name of the environment variable that holds the JWT, such as `TFC_WORKLOAD_IDENTITY_TOKEN`: the name, not the token. It is read once, so the token must outlast the run.
+- `token_file` (String) The path of a file that holds the JWT, best given as an absolute path. The provider reads it again during the run, so a token the platform replaces is followed.
