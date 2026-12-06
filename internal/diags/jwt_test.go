@@ -297,7 +297,9 @@ func TestDescribeJWT(t *testing.T) {
 			detail: "https://warden.example.com answered sys/introspect/self with 503, and again when asked again: no " +
 				"auth mount could decide on the presented credential (mount \"github/\": not configured). The mount is " +
 				"not configured, or could not reach what verifies tokens: the issuer's keys, or a cluster's " +
-				"TokenReview. Run again; if it lasts, an operator checks the mount.",
+				"TokenReview. Or the cluster refused the TokenReview call: the token that makes it must be valid for " +
+				"the Kubernetes API, and its service account needs system:auth-delegator. Run again; if it lasts, an " +
+				"operator checks the mount, and Warden's log, which has the cause.",
 		},
 		{
 			name:    "the token was refused",
