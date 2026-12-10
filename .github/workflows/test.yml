@@ -174,32 +174,45 @@ jobs:
         run: go test -v -count=1 -timeout 15m ./internal/provider/ ./internal/acctest/
       # The run logged everything at TRACE: neither session's ticket nor key
       # may be in it, nor a JWT the tests signed or a request token of their
-      # fake Actions runner. The check fails, rather than passes, on a log that
-      # holds no Warden request, or with no JWT to look for, since it would
-      # prove nothing.
-      - name: No secret in the log
+      # fake Actions runner, and no more in Warden's log, which a failed run
+      # keeps. The check fails, rather than passes, on a run log that holds no
+      # Warden request, or with no JWT to look for, since it would prove
+      # nothing.
+      - name: No secret in the logs
+        id: no-secret
         if: ${{ !cancelled() }}
         run: |
-          log="$RUNNER_TEMP/acc.log"
-          grep -q 'Warden request' "$log" || { echo "::error::the log holds no Warden request"; exit 1; }
+          grep -q 'Warden request' "$RUNNER_TEMP/acc.log" || { echo "::error::the log holds no Warden request"; exit 1; }
+          ls "$WARDEN_ACC_JWT_DIR"/*.jwt > /dev/null || { echo "::error::the tests kept no JWT to look for"; exit 1; }
           found=0
-          for f in "$WARDEN_SESSION_DIR"/*.json "$WARDEN_ACC_BEARER_SESSION_DIR"/*.json; do
-            for field in token key; do
-              v=$(jq -r --arg field "$field" '.[$field] // empty' "$f")
-              if [ -n "$v" ] && grep -qF -- "$v" "$log"; then
-                echo "::error::the log holds the $field of $(basename "$f")"
+          for log in "$RUNNER_TEMP/acc.log" "$RUNNER_TEMP/warden.log"; do
+            for f in "$WARDEN_SESSION_DIR"/*.json "$WARDEN_ACC_BEARER_SESSION_DIR"/*.json; do
+              for field in token key; do
+                v=$(jq -r --arg field "$field" '.[$field] // empty' "$f")
+                if [ -n "$v" ] && grep -qF -- "$v" "$log"; then
+                  echo "::error::$(basename "$log") holds the $field of $(basename "$f")"
+                  found=1
+                fi
+              done
+            done
+            for f in "$WARDEN_ACC_JWT_DIR"/*.jwt; do
+              if grep -qF -f "$f" "$log"; then
+                echo "::error::$(basename "$log") holds a JWT or a request token"
                 found=1
               fi
             done
-          done
-          ls "$WARDEN_ACC_JWT_DIR"/*.jwt > /dev/null || { echo "::error::the tests kept no JWT to look for"; exit 1; }
-          for f in "$WARDEN_ACC_JWT_DIR"/*.jwt; do
-            if grep -qF -f "$f" "$log"; then
-              echo "::error::the log holds a JWT or a request token"
-              found=1
-            fi
           done
           exit "$found"
       - name: Warden's log
         if: failure()
         run: tail -n 200 "$RUNNER_TEMP/warden.log"
+      # The tail above rarely reaches back to the test that failed: a failed
+      # run keeps Warden's whole log, once the check above found no secret in
+      # it.
+      - name: Keep Warden's log
+        if: ${{ failure() && steps.no-secret.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: warden-log-${{ matrix.cli }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/warden.log
+          retention-days: 7
