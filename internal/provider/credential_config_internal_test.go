@@ -2,8 +2,10 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -218,6 +220,52 @@ func TestPlanSecrets(t *testing.T) {
 		}
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("%s: errors %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+// fakeSourceDeleter answers a delete with its warnings and error, and keeps
+// the name it was asked to delete.
+type fakeSourceDeleter struct {
+	warnings []string
+	err      error
+	name     string
+}
+
+func (f *fakeSourceDeleter) DeleteCredentialSourceWithWarnings(_ context.Context, name string) ([]string, error) {
+	f.name = name
+	return f.warnings, f.err
+}
+
+// A delete shows the server's warnings, and takes a source already gone for
+// deleted.
+func TestDeleteCredentialSource(t *testing.T) {
+	const unrevoked = "2 credential(s) issued by the source could not be revoked and stay valid until they expire; the server log has their lease IDs"
+	tests := []struct {
+		name             string
+		answer           fakeSourceDeleter
+		errors, warnings int
+	}{
+		{"deleted with a warning", fakeSourceDeleter{warnings: []string{unrevoked}}, 0, 1},
+		{"deleted", fakeSourceDeleter{}, 0, 0},
+		{"already gone", fakeSourceDeleter{err: &api.ResponseError{StatusCode: 404, Errors: []string{"source not found"}}}, 0, 0},
+		{"a 404 not from Warden", fakeSourceDeleter{err: &api.ResponseError{StatusCode: 404, RawError: true}}, 1, 0},
+		{"refused", fakeSourceDeleter{err: errors.New("boom")}, 1, 0},
+	}
+	for _, tt := range tests {
+		var out diag.Diagnostics
+		deleteCredentialSource(t.Context(), &tt.answer, nil, &out, "Deleting credential source vault-src", "vault-src")
+		if tt.answer.name != "vault-src" {
+			t.Errorf("%s: deleted %q, want vault-src", tt.name, tt.answer.name)
+		}
+		if got := out.ErrorsCount(); got != tt.errors {
+			t.Errorf("%s: %d errors, want %d: %v", tt.name, got, tt.errors, out)
+		}
+		if got := out.WarningsCount(); got != tt.warnings {
+			t.Errorf("%s: %d warnings, want %d: %v", tt.name, got, tt.warnings, out)
+		}
+		if tt.warnings > 0 && !strings.Contains(out.Warnings()[0].Detail(), unrevoked) {
+			t.Errorf("%s: warning %q, want it to hold %q", tt.name, out.Warnings()[0].Detail(), unrevoked)
 		}
 	}
 }
