@@ -62,8 +62,11 @@ signs:
       - "--detach-sign"
       - "${artifact}"
 release:
-  # A tag such as v0.1.0-rc.1 makes a pre-release, not the latest release.
-  prerelease: auto
+  # No release is marked a pre-release on GitHub: the Terraform Registry
+  # refuses one. A tag such as v0.1.0-rc.1 is a pre-release by its version,
+  # which Terraform selects only when pinned exactly, and it never becomes the
+  # latest release.
+  make_latest: '{{ if .Prerelease }}false{{ else }}true{{ end }}'
   extra_files:
     - glob: 'terraform-registry-manifest.json'
       name_template: '{{ .ProjectName }}_{{ .Version }}_manifest.json'
