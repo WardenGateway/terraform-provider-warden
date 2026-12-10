@@ -16,10 +16,10 @@ permissions:
   contents: read
 
 env:
-  # The Warden the acceptance tests run against, built from source until
-  # v0.23.0-rc.1 publishes an image: the commit of the api version go.mod
-  # names.
-  WARDEN_COMMIT: 2c45917dace674bb1918e35bd839245beaf89ec1
+  # The Warden the acceptance tests run against, built from source: the
+  # commit of the api version go.mod names, v0.23.0-rc.1. The tag's commit
+  # is off Warden's main, and a fetch by SHA reaches it through the tag.
+  WARDEN_COMMIT: 7d7535c3f068d26717e03786acd59bb6cc6a6bef
 
 jobs:
   # Ensure project builds before running testing matrix

@@ -1,3 +1,7 @@
+## 0.1.0-rc.1 (Unreleased)
+
+A release candidate of 0.1.0, built on Warden's api v0.23.0-rc.1, for trying the provider against Warden 0.23.0-rc.1. It holds everything listed under 0.1.0. Pin it exactly, `version = "0.1.0-rc.1"`: a version constraint never selects a release candidate.
+
 ## 0.1.0 (Unreleased)
 
 The first release. It needs Warden 0.23.0 or later, and Terraform or OpenTofu 1.11 or later.
