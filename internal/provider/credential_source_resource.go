@@ -420,9 +420,25 @@ func (r *credentialSourceResource) Delete(ctx context.Context, req resource.Dele
 		diags.AddError(&resp.Diagnostics, r.data, action, err)
 		return
 	}
-	if err := c.Sys().DeleteCredentialSourceWithContext(ctx, o.Name); err != nil && !diags.NotFound(err) {
-		diags.AddError(&resp.Diagnostics, r.data, action, err)
+	deleteCredentialSource(ctx, c.Sys(), r.data, &resp.Diagnostics, action, o.Name)
+}
+
+// sourceDeleter is the call a delete makes: an interface, so it is tested
+// against a fake.
+type sourceDeleter interface {
+	DeleteCredentialSourceWithWarnings(ctx context.Context, name string) ([]string, error)
+}
+
+// deleteCredentialSource deletes the source name; one already gone counts as
+// deleted. The server's warnings, such as credentials of the source it could
+// not revoke, go to out.
+func deleteCredentialSource(ctx context.Context, sys sourceDeleter, d *wardenclient.Data, out *diag.Diagnostics, action, name string) {
+	warnings, err := sys.DeleteCredentialSourceWithWarnings(ctx, name)
+	if err != nil && !diags.NotFound(err) {
+		diags.AddError(out, d, action, err)
+		return
 	}
+	diags.AddWarnings(out, action, warnings)
 }
 
 // ImportState takes <namespace>//<name>, or the identity's two. config is
