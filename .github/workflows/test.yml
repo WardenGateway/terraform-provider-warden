@@ -17,9 +17,8 @@ permissions:
 
 env:
   # The Warden the acceptance tests run against, built from source: the
-  # commit of the api version go.mod names, v0.23.0-rc.1. The tag's commit
-  # is off Warden's main, and a fetch by SHA reaches it through the tag.
-  WARDEN_COMMIT: 7d7535c3f068d26717e03786acd59bb6cc6a6bef
+  # commit of the api version go.mod names, v0.23.0.
+  WARDEN_COMMIT: b27ed9ae927fd844fd8d8a05d4fc74554baa7e8c
 
 jobs:
   # Ensure project builds before running testing matrix
