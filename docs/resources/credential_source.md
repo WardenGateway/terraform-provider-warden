@@ -8,7 +8,7 @@ description: |-
   Secrets go in config_wo, which is never in the plan or the state, and may hold ephemeral values. It is sent on create, and again when config_wo_version changes. A read shows a secret masked, so Terraform could not compare one in config: the plan fails on a key of config the type masks. To clear a key of config_wo, set it to "" and change the version: Terraform can't tell which keys a write-only map held, so taking both arguments away sends nothing.
   Only the keys you declare in config are managed. Terraform compares each with Warden's value. A key you don't declare keeps the value Warden has, and is not in the state. A key removed from config is cleared. The keys in rotation_managed are not compared: from the first rotation, their values are the rotation's.
   Some types check the source against its server when it is written, on create and on each update, such as hvault, and aws with keys: a source that can't reach its server, or sign in to it, then fails the apply.
-  Changing name, type or namespace replaces the source. Warden refuses to delete a source while a spec names it.
+  Changing name, type or namespace replaces the source. Warden refuses to delete a source while a spec names it. A delete first revokes the credentials the source issued: any Warden could not revoke stay valid until they expire, and the destroy shows Warden's warning with their count.
 ---
 
 # warden_credential_source (Resource)
@@ -23,7 +23,7 @@ A credential source: where Warden gets the credentials it issues, such as a Vaul
 
 **Some types check the source against its server when it is written,** on create and on each update, such as `hvault`, and `aws` with keys: a source that can't reach its server, or sign in to it, then fails the apply.
 
-Changing `name`, `type` or `namespace` replaces the source. Warden refuses to delete a source while a spec names it.
+Changing `name`, `type` or `namespace` replaces the source. Warden refuses to delete a source while a spec names it. A delete first revokes the credentials the source issued: any Warden could not revoke stay valid until they expire, and the destroy shows Warden's warning with their count.
 
 ## Example Usage
 

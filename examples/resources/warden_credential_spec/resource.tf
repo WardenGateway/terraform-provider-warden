@@ -102,9 +102,12 @@ resource "warden_credential_spec" "billing" {
 # acts for, and the agent's entity, pick the path when the credential is
 # issued. Under warden_entity the agent is its entity, so its only claim is
 # {{agent.entity_id}}; a user's claim is usable once listed in
-# assertion_user_claims. A missing claim, a request with no user, or an
-# agent no active entity claims fails: there is no shared token to fall
-# back to.
+# assertion_user_claims. The agent's folder is named by its subject,
+# wfe:<namespace id>:<entity id>, the one its assertions carry as sub. The
+# namespace ID is written out, since no claim carries it: root is the root
+# namespace's, and a warden_namespace's id is another's. A missing claim, a
+# request with no user, or an agent no active entity claims fails: there is
+# no shared token to fall back to.
 resource "warden_credential_spec" "gitlab_pat_per_engineer" {
   name   = "gitlab-pat-per-engineer"
   source = warden_credential_source.vault.name
@@ -112,7 +115,7 @@ resource "warden_credential_spec" "gitlab_pat_per_engineer" {
   config = {
     mint_method           = "kv2_read"
     kv2_mount             = "secret"
-    secret_path           = "gitlab/engineers/{{user.username}}/agents/{{agent.entity_id}}"
+    secret_path           = "gitlab/engineers/{{user.username}}/agents/wfe:root:{{agent.entity_id}}"
     subject_token_source  = "warden_entity"
     assertion_user_claims = "username"
   }
