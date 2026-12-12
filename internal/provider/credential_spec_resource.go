@@ -117,9 +117,14 @@ func (r *credentialSpecResource) Schema(_ context.Context, _ resource.SchemaRequ
 			"values are the rotation's. Neither are the tokens Warden writes to an OAuth2 spec when it is " +
 			"connected with `warden cred spec connect`: Terraform never sends them, so an apply doesn't " +
 			"disconnect it.\n\n" +
-			"**Warden issues a credential from the spec when it is written,** on create and on each update, to " +
-			"check it: a spec whose source can't issue one fails the apply. A connected OAuth2 spec is not " +
-			"checked on an update, so its token isn't spent.\n\n" +
+			"**Warden checks most specs when they are written,** on create and on each update, by issuing a " +
+			"credential from them: a spec whose source can't issue one fails the apply. A spec on the `local` " +
+			"source holds its own secret, and is not checked. Nor is a spec that can only be issued for a " +
+			"request: one with `subject_token_source` (a token exchange), one with `delegated_user_auth_mount` " +
+			"(it acts for a user), one with `secret_spec` (it reads its secret through another spec), and an " +
+			"OAuth2 spec not yet connected. Warden still refuses one whose source type can't issue it that way; " +
+			"any other error shows on its first request. A connected OAuth2 spec is not checked on an update, " +
+			"so its token isn't spent.\n\n" +
 			"Changing `name`, `source`, `type` or `namespace` replaces the spec.",
 		Attributes: map[string]schema.Attribute{
 			"namespace": tfutil.NamespaceAttribute(),

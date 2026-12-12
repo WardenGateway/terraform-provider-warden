@@ -98,7 +98,8 @@ func (r *credentialSourceResource) Schema(_ context.Context, _ resource.SchemaRe
 			"update, such as `hvault`, and `aws` with keys: a source that can't reach its server, or sign in " +
 			"to it, then fails the apply.\n\n" +
 			"Changing `name`, `type` or `namespace` replaces the source. Warden refuses to delete a source while " +
-			"a spec names it.",
+			"a spec names it. A delete first revokes the credentials the source issued: any Warden could not " +
+			"revoke stay valid until they expire, and the destroy shows Warden's warning with their count.",
 		Attributes: map[string]schema.Attribute{
 			"namespace": tfutil.NamespaceAttribute(),
 			"name": schema.StringAttribute{
